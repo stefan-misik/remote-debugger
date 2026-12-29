@@ -3,11 +3,11 @@ import signal
 import unittest
 from unittest.mock import Mock, call, patch
 
-from remote_debugger.app import _render, run
+from remote_debugger.app import run
 from remote_debugger.hardware import open_devices
 from remote_debugger.hardware.interfaces import Button
-from remote_debugger.menu import MenuNavigation
 from remote_debugger.hardware.pi import gpio_buttons
+from remote_debugger.ui.menu import MenuScreen
 
 
 class GpioButtonTests(unittest.TestCase):
@@ -97,7 +97,7 @@ class GpioButtonTests(unittest.TestCase):
 
         with (
             patch("remote_debugger.hardware.pi.create_lcd", return_value=Mock(height=128)) as create,
-            patch("remote_debugger.app._render") as render,
+            patch.object(MenuScreen, "render", autospec=True) as render,
             patch("remote_debugger.hardware.pi.sleep", side_effect=wait_for_input),
             self.assertRaises(KeyboardInterrupt),
             open_devices("pi", "1.44") as devices,
@@ -105,10 +105,10 @@ class GpioButtonTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(signal.SIGTERM), signal.default_int_handler)
             run(devices.display, devices.input)
 
-        self.assertEqual([args[1].menu.label for args, _ in render.call_args_list], [
+        self.assertEqual([args[0].title for args, _ in render.call_args_list], [
             "Remote Debugger", "Status",
         ])
-        self.assertTrue(all(args[0] is create.return_value for args, _ in render.call_args_list))
+        self.assertTrue(all(args[1].device is create.return_value for args, _ in render.call_args_list))
         self.gpio.cleanup.assert_called_once_with(list(self.PINS))
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
 
@@ -123,15 +123,16 @@ class ButtonFeedbackTests(unittest.TestCase):
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
                 seen = []
                 views = []
-                handle = MenuNavigation.handle
+                handle = MenuScreen.on_button
+                render = MenuScreen.render
 
                 def record(navigation, button):
                     seen.append(button)
                     return handle(navigation, button)
 
-                def render_and_post(device, view, rows):
-                    _render(device, view, rows)
-                    views.append((view.menu.label, view.selected))
+                def render_and_post(screen, display):
+                    render(screen, display)
+                    views.append((screen.title, screen.selected))
                     if len(views) == 1:
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x))
                         pygame.event.post(pygame.event.Event(pygame.KEYUP, key=pygame.K_UP))
@@ -140,8 +141,8 @@ class ButtonFeedbackTests(unittest.TestCase):
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
 
                 with (
-                    patch("remote_debugger.app._render", side_effect=render_and_post),
-                    patch.object(MenuNavigation, "handle", autospec=True, side_effect=record),
+                    patch.object(MenuScreen, "render", autospec=True, side_effect=render_and_post),
+                    patch.object(MenuScreen, "on_button", autospec=True, side_effect=record),
                 ):
                     with open_devices("emulator", hat) as devices:
                         run(devices.display, devices.input)

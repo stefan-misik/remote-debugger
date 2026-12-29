@@ -5,11 +5,12 @@ from types import ModuleType
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from remote_debugger.app import _render, main, run
+from remote_debugger.app import main, run
 from remote_debugger.hardware import HAT_SIZES, open_devices
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button, Display, Input
 from remote_debugger.hardware.pi import create_lcd
+from remote_debugger.ui.menu import MenuScreen
 
 
 class _Buttons(Input):
@@ -56,10 +57,11 @@ class DisplayTests(unittest.TestCase):
             ("1.44", pygame.event.Event(pygame.QUIT)),
             ("1.3", pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)),
         )
+        render = MenuScreen.render
         for hat, exit_event in cases:
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
-                def render_and_exit(device, view, rows):
-                    _render(device, view, rows)
+                def render_and_exit(screen, display):
+                    render(screen, display)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
@@ -67,7 +69,7 @@ class DisplayTests(unittest.TestCase):
                     self.assertLess(black.count(), surface.get_width() * surface.get_height())
                     pygame.event.post(exit_event)
 
-                with patch("remote_debugger.app._render", side_effect=render_and_exit):
+                with patch.object(MenuScreen, "render", autospec=True, side_effect=render_and_exit):
                     with open_devices("emulator", hat) as devices:
                         run(devices.display, devices.input)
                 self.assertFalse(pygame.display.get_init())
