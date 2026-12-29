@@ -1,0 +1,13 @@
+[Unit]
+Description=Remote Debugger LCD display
+
+[Service]
+User=remote-debugger
+Group=remote-debugger
+SupplementaryGroups=spi gpio
+EnvironmentFile=/etc/remote-debugger/display.conf
+ExecStart=/opt/remote-debugger/venv/bin/remote-debugger --backend pi --hat ${REMOTE_DEBUGGER_HAT}
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

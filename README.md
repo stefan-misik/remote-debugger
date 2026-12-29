@@ -2,3 +2,60 @@
 
 Remote debugger for ARM micro-controllers (primarily STM32) that runs on
 Raspberry PI Zero W with attached USB probe and Waveshare 1.44 or 1.3 display hat.
+
+The current app displays **Hello, world!** only. It has no menus, HAT button
+handling, networking, or debugger features yet.
+
+## Desktop emulator
+
+From the project directory on Linux, using Python 3.10 or later:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[emulator,build]'
+remote-debugger                 # 1.44-inch HAT, 128×128
+remote-debugger --hat 1.3       # 1.3-inch HAT, 240×240
+```
+
+In VS Code, install the **Python** and **Python Debugger** extensions and use
+**Python: Select Interpreter** to select the project virtual environment. In
+**Run and Debug**, select **Emulator: 1.44-inch HAT** or **Emulator: 1.3-inch HAT**.
+Press **F5** to debug or **Ctrl+F5** to run without debugging.
+
+Close the Luma/Pygame window or press Escape to exit. If Pygame is built from
+source, install your distribution's SDL2, SDL2_image, and SDL2_ttf development
+packages first so Luma can load its PNG assets and initialize fonts.
+
+Run the local tests with `python -m unittest discover -s tests -v`. The
+emulator tests use SDL's dummy display, and the Pi tests mock the LCD and SPI.
+
+## Build the Python package
+
+With the same virtual environment active, run `bash scripts/package.sh build`.
+It writes a platform-independent wheel and source archive to `dist/`. No OS
+image is built.
+
+## Install on Raspberry Pi OS Lite
+
+Use official **32-bit Raspberry Pi OS Lite** (Bookworm or newer), with internet
+access for apt and Python dependencies. Enable SPI in `sudo raspi-config`
+under **Interface Options → SPI**. Reboot after enabling it. Both Waveshare
+HATs use SPI0/CE0, with DC on BCM 25, reset on BCM 27, and backlight on BCM 24.
+
+Transfer the built wheel and the project checkout (or extract the built source
+archive) to the Pi. From the project or extracted source directory, run the
+installer with the path to your wheel and the attached HAT size, for example:
+
+```sh
+sudo bash scripts/package.sh install /path/to/remote_debugger-0.1.0-py3-none-any.whl 1.44
+```
+
+Use `1.3` for the 1.3-inch HAT. The installer uses a dedicated venv under
+`/opt/remote-debugger` and enables a non-root systemd service for the next boot.
+It does not start the service or edit boot settings. To start it before the
+next boot, run `sudo systemctl start remote-debugger.service`. Use
+`sudo systemctl restart remote-debugger.service` to apply a changed HAT choice
+to a running service, and `journalctl -u remote-debugger.service` for logs.
+
+The Pi backend and installer have not been verified on physical hardware.
