@@ -31,7 +31,7 @@ class DisplayTests(unittest.TestCase):
         self.assertIsInstance(display, Display)
         self.assertIs(display.device, device)
 
-    def test_greeting_is_centered_at_both_native_sizes(self):
+    def test_menu_renders_within_both_native_sizes(self):
         for width, height in HAT_SIZES.values():
             with self.subTest(size=(width, height)):
                 device = Mock(
@@ -43,8 +43,11 @@ class DisplayTests(unittest.TestCase):
                 (image,), _ = device.display.call_args
                 self.assertEqual(image.size, (width, height))
                 left, top, right, bottom = image.getbbox()
-                self.assertAlmostEqual(left + right, width, delta=3)
-                self.assertAlmostEqual(top + bottom, height, delta=3)
+                self.assertGreater(left, 0)
+                self.assertGreater(top, 0)
+                self.assertLess(right, width)
+                self.assertLess(bottom, height)
+                self.assertEqual(image.getpixel((4, 22)), (255, 255, 255))
 
     def test_luma_emulator_renders_and_exits(self):
         import pygame
@@ -55,8 +58,8 @@ class DisplayTests(unittest.TestCase):
         )
         for hat, exit_event in cases:
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
-                def render_and_exit(device, lines):
-                    _render(device, lines)
+                def render_and_exit(device, view, rows):
+                    _render(device, view, rows)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
@@ -69,17 +72,15 @@ class DisplayTests(unittest.TestCase):
                         run(devices.display, devices.input)
                 self.assertFalse(pygame.display.get_init())
 
-    def test_shared_loop_renders_greeting_and_ordered_presses_until_exit(self):
+    def test_shared_loop_redraws_only_when_menu_changes(self):
         device = Mock(width=128, height=128, size=(128, 128), mode="RGB")
-        run(LumaDisplay(device), _Buttons((Button.UP, Button.KEY2, Button.UP)))
+        run(LumaDisplay(device), _Buttons((Button.UP, Button.DOWN, Button.KEY2, Button.CENTER, Button.LEFT)))
         frames = [args[0] for args, _ in device.display.call_args_list]
         self.assertEqual(len(frames), 4)
-        greeting, up, key2, repeated_up = frames
-        top = (0, 0, 128, 74)
-        self.assertEqual(greeting.crop(top).tobytes(), up.crop(top).tobytes())
-        self.assertGreater(up.getbbox()[3], greeting.getbbox()[3])
-        self.assertNotEqual(up.tobytes(), key2.tobytes())
-        self.assertEqual(up.tobytes(), repeated_up.tobytes())
+        root, selected, submenu, restored = (frame.tobytes() for frame in frames)
+        self.assertNotEqual(root, selected)
+        self.assertNotEqual(selected, submenu)
+        self.assertEqual(selected, restored)
 
     def test_cli_selects_devices_and_runs_shared_loop(self):
         for args, expected in (([], ("emulator", "1.44")),

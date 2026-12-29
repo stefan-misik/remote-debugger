@@ -3,8 +3,9 @@
 Remote debugger for ARM micro-controllers (primarily STM32) that runs on
 Raspberry PI Zero W with attached USB probe and Waveshare 1.44 or 1.3 display hat.
 
-The current app displays **Hello, world!** and the last button pressed. It has
-no menus, networking, or debugger features yet.
+The current app shows the planned menu structure. You can browse submenus,
+but selecting an action does nothing. Status values are placeholders; there
+are no networking, debugger, flashing, web, or device-management actions yet.
 
 ## Desktop emulator
 
@@ -31,6 +32,9 @@ Run the local tests with `python -m unittest discover -s tests -v`. The
 emulator tests use SDL's dummy display, and the Pi tests mock LCD, SPI, and GPIO.
 
 ## Button controls
+
+Use **Up/Down** to move the highlight, **Center** to open a submenu, and
+**Left** to go back. Right and the three side buttons are not used by the menu.
 
 Focus the emulator window before pressing keys. Both Waveshare HATs use the
 same active-low GPIO inputs with pull-ups. Each debounced HAT press is reported

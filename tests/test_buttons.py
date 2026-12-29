@@ -6,6 +6,7 @@ from unittest.mock import Mock, call, patch
 from remote_debugger.app import _render, run
 from remote_debugger.hardware import open_devices
 from remote_debugger.hardware.interfaces import Button
+from remote_debugger.menu import MenuNavigation
 from remote_debugger.hardware.pi import gpio_buttons
 
 
@@ -95,7 +96,7 @@ class GpioButtonTests(unittest.TestCase):
                 raise KeyboardInterrupt
 
         with (
-            patch("remote_debugger.hardware.pi.create_lcd") as create,
+            patch("remote_debugger.hardware.pi.create_lcd", return_value=Mock(height=128)) as create,
             patch("remote_debugger.app._render") as render,
             patch("remote_debugger.hardware.pi.sleep", side_effect=wait_for_input),
             self.assertRaises(KeyboardInterrupt),
@@ -104,10 +105,10 @@ class GpioButtonTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(signal.SIGTERM), signal.default_int_handler)
             run(devices.display, devices.input)
 
-        self.assertEqual(render.call_args_list, [
-            call(create.return_value, ("Hello, world!",)),
-            call(create.return_value, ("Hello, world!", "Last: Center")),
+        self.assertEqual([args[1].menu.label for args, _ in render.call_args_list], [
+            "Remote Debugger", "Status",
         ])
+        self.assertTrue(all(args[0] is create.return_value for args, _ in render.call_args_list))
         self.gpio.cleanup.assert_called_once_with(list(self.PINS))
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
 
@@ -116,25 +117,35 @@ class ButtonFeedbackTests(unittest.TestCase):
     def test_headless_emulator_maps_keys_and_ignores_unrelated_events(self):
         import pygame
 
-        keys = (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT,
-                pygame.K_RETURN, pygame.K_q, pygame.K_a, pygame.K_z)
+        keys = (pygame.K_UP, pygame.K_DOWN, pygame.K_RETURN, pygame.K_LEFT,
+            pygame.K_RIGHT, pygame.K_q, pygame.K_a, pygame.K_z)
         for hat in ("1.44", "1.3"):
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
                 seen = []
-                def render_and_post(device, lines):
-                    _render(device, lines)
-                    seen.append(lines)
-                    if len(seen) == 1:
+                views = []
+                handle = MenuNavigation.handle
+
+                def record(navigation, button):
+                    seen.append(button)
+                    return handle(navigation, button)
+
+                def render_and_post(device, view, rows):
+                    _render(device, view, rows)
+                    views.append((view.menu.label, view.selected))
+                    if len(views) == 1:
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x))
                         pygame.event.post(pygame.event.Event(pygame.KEYUP, key=pygame.K_UP))
                         for key in keys:
                             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key))
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
 
-                with patch("remote_debugger.app._render", side_effect=render_and_post):
+                with (
+                    patch("remote_debugger.app._render", side_effect=render_and_post),
+                    patch.object(MenuNavigation, "handle", autospec=True, side_effect=record),
+                ):
                     with open_devices("emulator", hat) as devices:
                         run(devices.display, devices.input)
-                self.assertEqual(seen, [
-                    ("Hello, world!",),
-                    *(("Hello, world!", f"Last: {button.value}") for button in Button),
-                ])
+                self.assertEqual(seen, [Button.UP, Button.DOWN, Button.CENTER, Button.LEFT,
+                                        Button.RIGHT, Button.KEY1, Button.KEY2, Button.KEY3])
+                self.assertEqual(views, [("Remote Debugger", 0), ("Remote Debugger", 1),
+                                         ("Debugger", 0), ("Remote Debugger", 1)])
