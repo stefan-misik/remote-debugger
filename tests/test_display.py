@@ -1,22 +1,44 @@
+from inspect import isabstract
 import os
 import sys
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
-from remote_debugger.app import main, render_hello, run_emulator
-from remote_debugger.hardware import HAT_SIZES, create_lcd
+from remote_debugger.app import _render, main, run
+from remote_debugger.hardware import HAT_SIZES, open_devices
+from remote_debugger.hardware.display import LumaDisplay
+from remote_debugger.hardware.interfaces import Button, Display, Input
+from remote_debugger.hardware.pi import create_lcd
+
+
+class _Buttons(Input):
+    def __init__(self, presses=()):
+        self._presses = presses
+
+    def presses(self):
+        return iter(self._presses)
 
 
 class DisplayTests(unittest.TestCase):
+    def test_device_contracts_are_abstract(self):
+        self.assertTrue(isabstract(Display))
+        self.assertTrue(isabstract(Input))
+
+    def test_display_exposes_original_device(self):
+        device = Mock()
+        display = LumaDisplay(device)
+        self.assertIsInstance(display, Display)
+        self.assertIs(display.device, device)
+
     def test_greeting_is_centered_at_both_native_sizes(self):
         for width, height in HAT_SIZES.values():
             with self.subTest(size=(width, height)):
-                device = SimpleNamespace(
+                device = Mock(
                     width=width, height=height, size=(width, height),
-                    mode="RGB", display=Mock(),
+                    mode="RGB",
                 )
-                render_hello(device)
+                run(LumaDisplay(device), _Buttons())
                 device.display.assert_called_once()
                 (image,), _ = device.display.call_args
                 self.assertEqual(image.size, (width, height))
@@ -33,8 +55,8 @@ class DisplayTests(unittest.TestCase):
         )
         for hat, exit_event in cases:
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
-                def render_and_exit(device):
-                    render_hello(device)
+                def render_and_exit(device, lines):
+                    _render(device, lines)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
@@ -42,16 +64,36 @@ class DisplayTests(unittest.TestCase):
                     self.assertLess(black.count(), surface.get_width() * surface.get_height())
                     pygame.event.post(exit_event)
 
-                with patch("remote_debugger.app.render_hello", side_effect=render_and_exit):
-                    run_emulator(hat)
+                with patch("remote_debugger.app._render", side_effect=render_and_exit):
+                    with open_devices("emulator", hat) as devices:
+                        run(devices.display, devices.input)
                 self.assertFalse(pygame.display.get_init())
 
-    def test_cli_selects_emulator_without_starting_hardware(self):
-        with patch("remote_debugger.app.run_emulator") as emulator:
-            with patch("remote_debugger.app.run_lcd") as lcd:
-                main([])
-                emulator.assert_called_once_with("1.44")
-                lcd.assert_not_called()
+    def test_shared_loop_renders_greeting_and_ordered_presses_until_exit(self):
+        device = Mock(width=128, height=128, size=(128, 128), mode="RGB")
+        run(LumaDisplay(device), _Buttons((Button.UP, Button.KEY2, Button.UP)))
+        frames = [args[0] for args, _ in device.display.call_args_list]
+        self.assertEqual(len(frames), 4)
+        greeting, up, key2, repeated_up = frames
+        top = (0, 0, 128, 74)
+        self.assertEqual(greeting.crop(top).tobytes(), up.crop(top).tobytes())
+        self.assertGreater(up.getbbox()[3], greeting.getbbox()[3])
+        self.assertNotEqual(up.tobytes(), key2.tobytes())
+        self.assertEqual(up.tobytes(), repeated_up.tobytes())
+
+    def test_cli_selects_devices_and_runs_shared_loop(self):
+        for args, expected in (([], ("emulator", "1.44")),
+                               (["--backend", "pi", "--hat", "1.3"], ("pi", "1.3"))):
+            with self.subTest(args=args):
+                with patch("remote_debugger.app.open_devices") as factory:
+                    with patch("remote_debugger.app.run") as run_app:
+                        context = MagicMock()
+                        factory.return_value = context
+                        devices = context.__enter__.return_value
+                        main(args)
+                        factory.assert_called_once_with(*expected)
+                        run_app.assert_called_once_with(devices.display, devices.input)
+                        context.__exit__.assert_called_once_with(None, None, None)
 
     def test_pi_cli_requires_hat(self):
         with patch("sys.stderr"), self.assertRaises(SystemExit) as result:

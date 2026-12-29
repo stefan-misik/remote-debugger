@@ -3,8 +3,10 @@ import signal
 import unittest
 from unittest.mock import Mock, call, patch
 
-from remote_debugger.app import render_hello, run_emulator, run_lcd
-from remote_debugger.buttons import Button, gpio_buttons
+from remote_debugger.app import _render, run
+from remote_debugger.hardware import open_devices
+from remote_debugger.hardware.interfaces import Button
+from remote_debugger.hardware.pi import gpio_buttons
 
 
 class GpioButtonTests(unittest.TestCase):
@@ -14,10 +16,10 @@ class GpioButtonTests(unittest.TestCase):
         self.levels = dict.fromkeys(self.PINS, 1)
         self.gpio = Mock(LOW=0)
         self.gpio.input.side_effect = self.levels.__getitem__
-        backend = patch("remote_debugger.buttons.import_module", return_value=self.gpio)
+        backend = patch("remote_debugger.hardware.pi.import_module", return_value=self.gpio)
         self.addCleanup(backend.stop)
         backend.start()
-        clock = patch("remote_debugger.buttons.monotonic_ns")
+        clock = patch("remote_debugger.hardware.pi.monotonic_ns")
         self.addCleanup(clock.stop)
         self.clock = clock.start()
 
@@ -83,6 +85,32 @@ class GpioButtonTests(unittest.TestCase):
             self.fail("Setup failure should not enter the input context")
         self.gpio.cleanup.assert_called_once_with([6, 19])
 
+    def test_pi_renders_press_and_releases_inputs_on_interrupt(self):
+        previous_handler = signal.getsignal(signal.SIGTERM)
+        self.clock.side_effect = [0, 10_000_000, 40_000_000]
+
+        def wait_for_input(_interval):
+            self.levels[13] = 0
+            if self.clock.call_count == 3:
+                raise KeyboardInterrupt
+
+        with (
+            patch("remote_debugger.hardware.pi.create_lcd") as create,
+            patch("remote_debugger.app._render") as render,
+            patch("remote_debugger.hardware.pi.sleep", side_effect=wait_for_input),
+            self.assertRaises(KeyboardInterrupt),
+            open_devices("pi", "1.44") as devices,
+        ):
+            self.assertEqual(signal.getsignal(signal.SIGTERM), signal.default_int_handler)
+            run(devices.display, devices.input)
+
+        self.assertEqual(render.call_args_list, [
+            call(create.return_value, ("Hello, world!",)),
+            call(create.return_value, ("Hello, world!", "Last: Center")),
+        ])
+        self.gpio.cleanup.assert_called_once_with(list(self.PINS))
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+
 
 class ButtonFeedbackTests(unittest.TestCase):
     def test_headless_emulator_maps_keys_and_ignores_unrelated_events(self):
@@ -93,36 +121,20 @@ class ButtonFeedbackTests(unittest.TestCase):
         for hat in ("1.44", "1.3"):
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
                 seen = []
-
-                def render_and_post(device, button=None):
-                    render_hello(device, button)
-                    seen.append(button)
-                    if button is None:
+                def render_and_post(device, lines):
+                    _render(device, lines)
+                    seen.append(lines)
+                    if len(seen) == 1:
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x))
                         pygame.event.post(pygame.event.Event(pygame.KEYUP, key=pygame.K_UP))
                         for key in keys:
                             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key))
                         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
 
-                with patch("remote_debugger.app.render_hello", side_effect=render_and_post):
-                    run_emulator(hat)
-                self.assertEqual(seen, [None, *Button])
-
-    def test_pi_renders_press_and_releases_inputs_on_interrupt(self):
-        previous_handler = signal.getsignal(signal.SIGTERM)
-        with (
-            patch("remote_debugger.app.create_lcd") as create,
-            patch("remote_debugger.app.gpio_buttons") as source,
-            patch("remote_debugger.app.render_hello") as render,
-            patch("remote_debugger.app.sleep", side_effect=KeyboardInterrupt),
-        ):
-            context = source.return_value
-            context.__enter__.return_value.read.return_value = [Button.CENTER]
-            with self.assertRaises(KeyboardInterrupt):
-                run_lcd("1.44")
-
-        self.assertEqual(render.call_args_list, [
-            call(create.return_value), call(create.return_value, Button.CENTER)
-        ])
-        context.__exit__.assert_called_once()
-        self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+                with patch("remote_debugger.app._render", side_effect=render_and_post):
+                    with open_devices("emulator", hat) as devices:
+                        run(devices.display, devices.input)
+                self.assertEqual(seen, [
+                    ("Hello, world!",),
+                    *(("Hello, world!", f"Last: {button.value}") for button in Button),
+                ])
