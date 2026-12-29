@@ -7,6 +7,10 @@ The current app shows the planned menu structure. You can browse submenus,
 but selecting an action does nothing. Status values are placeholders; there
 are no networking, debugger, flashing, web, or device-management actions yet.
 
+![Main menu on the emulated 1.44-inch LCD](docs/images/lcd-1.44-menu.png)
+
+*1.44-inch LCD emulator (128×128, shown at 2× scale).*
+
 ## Desktop emulator
 
 From the project directory on Linux, using Python 3.10 or later:

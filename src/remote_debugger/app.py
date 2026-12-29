@@ -4,38 +4,80 @@ import argparse
 
 from .hardware import HATS, open_devices
 from .hardware.interfaces import Display, Input
+from .ui.icons import Icon
 from .ui.menu import MenuItem, MenuScreen
 from .ui.stack import ScreenStack
 
 
-def _entries(*items: str | MenuItem) -> tuple[MenuItem, ...]:
-    return tuple(MenuItem(item, item) if isinstance(item, str) else item for item in items)
+def _item(label: str, icon: Icon) -> MenuItem:
+    return MenuItem(label, label, icon=icon)
 
 
-def _section(label: str, *items: str | MenuItem) -> MenuItem:
-    entries = _entries(*items)
-    return MenuItem(label, label, open_screen=lambda: MenuScreen(label, entries))
+def _section(label: str, icon: Icon, *items: MenuItem) -> MenuItem:
+    return MenuItem(label, label, open_screen=lambda: MenuScreen(label, items), icon=icon)
 
 
-_ROOT_ITEMS = _entries(
-    _section("Status", "Network mode: --", "IP address: --", "Probe: --", "Target: --", "GDB state: --"),
+_ROOT_ITEMS = (
     _section(
-        "Debugger",
-        _section("Select probe", "ST-Link", "CMSIS-DAP", "Detected probe"),
-        "Select MCU/target", "Start GDB server", "Stop GDB server", "Connection details",
+        "Status", Icon.STATUS,
+        _item("Network mode: --", Icon.WIFI),
+        _item("IP address: --", Icon.WEB),
+        _item("Probe: --", Icon.CHIP),
+        _item("Target: --", Icon.TARGET),
+        _item("GDB state: --", Icon.STATUS),
     ),
     _section(
-        "Network",
-        _section("Wi-Fi", "Scan networks", "Connect", "Enter password", "Forget network"),
-        _section("Access point", "Set name", "Set password", "Start", "Stop"),
-        "Connection status",
+        "Debugger", Icon.CHIP,
+        _section(
+            "Select probe", Icon.CHIP,
+            _item("ST-Link", Icon.CHIP),
+            _item("CMSIS-DAP", Icon.CHIP),
+            _item("Detected probe", Icon.SEARCH),
+        ),
+        _item("Select MCU/target", Icon.TARGET),
+        _item("Start GDB server", Icon.PLAY),
+        _item("Stop GDB server", Icon.STOP),
+        _item("Connection details", Icon.INFO),
     ),
     _section(
-        "Flash from SD", "File (BIN/HEX)", "Select target", "Address (BIN only)",
-        "Confirm and flash", "Progress/errors",
+        "Network", Icon.WIFI,
+        _section(
+            "Wi-Fi", Icon.WIFI,
+            _item("Scan networks", Icon.SEARCH),
+            _item("Connect", Icon.LINK),
+            _item("Enter password", Icon.LOCK),
+            _item("Forget network", Icon.TRASH),
+        ),
+        _section(
+            "Access point", Icon.LINK,
+            _item("Set name", Icon.EDIT),
+            _item("Set password", Icon.LOCK),
+            _item("Start", Icon.PLAY),
+            _item("Stop", Icon.STOP),
+        ),
+        _item("Connection status", Icon.STATUS),
     ),
-    _section("Web interface", "Enable", "Disable", "Access address", "Status"),
-    _section("Device", "Diagnostics", "Restart", "Shut down"),
+    _section(
+        "Flash from SD", Icon.FLASH,
+        _item("File (BIN/HEX)", Icon.FILE),
+        _item("Select target", Icon.TARGET),
+        _item("Address (BIN only)", Icon.EDIT),
+        _item("Confirm and flash", Icon.FLASH),
+        _item("Progress/errors", Icon.STATUS),
+    ),
+    _section(
+        "Web interface", Icon.WEB,
+        _item("Enable", Icon.PLAY),
+        _item("Disable", Icon.STOP),
+        _item("Access address", Icon.WEB),
+        _item("Status", Icon.STATUS),
+    ),
+    _section(
+        "Device", Icon.POWER,
+        _item("Diagnostics", Icon.SEARCH),
+        _item("Restart", Icon.RESTART),
+        _item("Shut down", Icon.POWER),
+    ),
 )
 
 

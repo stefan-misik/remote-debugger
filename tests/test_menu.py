@@ -6,6 +6,7 @@ from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button
 from remote_debugger.ui.drawing import HEADER, text
+from remote_debugger.ui.icons import Icon
 from remote_debugger.ui.menu import MenuItem, MenuScreen
 from remote_debugger.ui.stack import Destination, Emission, ScreenStack, UIEvent
 
@@ -33,6 +34,55 @@ class MenuTests(unittest.TestCase):
         self.assertEqual([item.label for item in access_point.open_screen().items], [
             "Set name", "Set password", "Start", "Stop",
         ])
+
+    def test_device_menu_has_icons_for_every_item(self):
+        root = root_screen()
+        self.assertEqual(len({item.icon for item in root.items}), len(root.items))
+        pending = [root]
+        while pending:
+            for item in pending.pop().items:
+                with self.subTest(item=item.label):
+                    self.assertIsInstance(item.icon, Icon)
+                if item.open_screen is not None:
+                    pending.append(item.open_screen())
+
+    def test_icons_keep_contrast_and_label_spacing_while_scrolling(self):
+        long_label = "A long submenu label that must be truncated on either display size"
+        items = [
+            MenuItem("sub", long_label, open_screen=lambda: MenuScreen("Submenu", []), icon=Icon.WIFI),
+            MenuItem("plain", "No icon"),
+            *(MenuItem(str(i), f"Item {i}") for i in range(10)),
+            MenuItem("last", "Last item", icon=Icon.FLASH),
+        ]
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                menu = MenuScreen("Mixed items", items)
+                with patch("remote_debugger.ui.menu.text", wraps=text) as draw_text:
+                    stack, device = self.open_menu(menu, size)
+                first, second = [call.args for call in draw_text.call_args_list[:2]]
+                self.assertEqual(first[3], long_label)
+                self.assertEqual(second[3], "No icon")
+                self.assertEqual(first[1], second[1])
+                self.assertLess(first[1] + first[4], size[0] - 14)
+
+                frame = device.display.call_args.args[0]
+                self.assertEqual(frame.getpixel((13, 25)), (86, 216, 239))
+                self.assertEqual(frame.getpixel((13, 27)), (23, 37, 53))
+                self.assertEqual(frame.getpixel((13, 42)), (0, 0, 0))
+                self.assertEqual(frame.getpixel((size[0] - 14, 30)), (0, 0, 0))
+                stack.press(Button.DOWN)
+                frame = device.display.call_args.args[0]
+                self.assertEqual(frame.getpixel((13, 25)), (86, 216, 239))
+                self.assertEqual(frame.getpixel((13, 27)), (23, 37, 53))
+                self.assertEqual(frame.getpixel((13, 42)), (255, 255, 255))
+                self.assertEqual(frame.getpixel((size[0] - 14, 30)), (255, 255, 255))
+
+                for _ in range(len(items) - 2):
+                    self.assertTrue(stack.press(Button.DOWN))
+                self.assertGreater(menu.first_visible, 0)
+                frame = device.display.call_args.args[0]
+                icon_top = HEADER + (menu.selected - menu.first_visible) * 17 + 3
+                self.assertEqual(frame.getpixel((13, icon_top)), (255, 198, 92))
 
     def test_all_device_menu_entries_are_reachable_and_back_restores_state(self):
         for size in HAT_SIZES.values():

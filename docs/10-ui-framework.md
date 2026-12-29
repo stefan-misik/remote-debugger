@@ -32,6 +32,10 @@ A menu has a title and an ordered list of items, each with a unique ID within
 that menu and a label. An item can open another screen or emit an action event.
 Placeholder items do neither. Menus with no items show an empty state.
 
+Items may also have a colored icon. Menus with icons reserve a shared gutter so
+labels line up even when some items have no icon. Icons are drawn at native
+resolution without relying on fonts or image assets.
+
 **Up/Down** move without wrapping, **Center** activates, and **Left** goes back.
 The list scrolls to keep the selection in view. An optional scrollbar appears
 only when there are more items than visible rows; disabling it does not disable

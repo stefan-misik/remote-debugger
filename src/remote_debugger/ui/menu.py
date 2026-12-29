@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from ..hardware.interfaces import Button, Display
 from .drawing import HEADER, header, text
+from .icons import ICON_SIZE, Icon, draw_icon
 from .stack import Emission, Response, Screen
 
 _ROW = 17
@@ -19,6 +20,7 @@ class MenuItem:
     label: str
     open_screen: Callable[[], Screen] | None = None
     emit: Emission | None = None
+    icon: Icon | None = None
 
     def __post_init__(self):
         if self.open_screen is not None and self.emit is not None:
@@ -31,6 +33,7 @@ class MenuScreen(Screen):
         self.items = tuple(items)
         if len({item.id for item in self.items}) != len(self.items):
             raise ValueError("Menu item IDs must be unique within a menu")
+        self._label_x = 8 + (ICON_SIZE + 3 if any(item.icon is not None for item in self.items) else 0)
         self.scrollbar = scrollbar
         self.selected = 0
         self.first_visible = 0
@@ -81,7 +84,10 @@ class MenuScreen(Screen):
                     draw.rectangle((4, y, right, y + _ROW - 2), fill="white")
                 foreground = "black" if selected else "white"
                 arrow = item.open_screen is not None
-                text(draw, 8, y + 3, item.label, right - (22 if arrow else 11), foreground)
+                if item.icon is not None:
+                    draw_icon(draw, 8, y + (_ROW - ICON_SIZE) // 2, item.icon)
+                label_width = right - self._label_x - (14 if arrow else 3)
+                text(draw, self._label_x, y + 3, item.label, label_width, foreground)
                 if arrow:
                     tip_x, mid_y = right - 3, y + (_ROW - 1) // 2
                     draw.line((tip_x - 8, mid_y, tip_x, mid_y), fill=foreground)
