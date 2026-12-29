@@ -1,0 +1,128 @@
+import os
+import signal
+import unittest
+from unittest.mock import Mock, call, patch
+
+from remote_debugger.app import render_hello, run_emulator, run_lcd
+from remote_debugger.buttons import Button, gpio_buttons
+
+
+class GpioButtonTests(unittest.TestCase):
+    PINS = (6, 19, 5, 26, 13, 21, 20, 16)
+
+    def setUp(self):
+        self.levels = dict.fromkeys(self.PINS, 1)
+        self.gpio = Mock(LOW=0)
+        self.gpio.input.side_effect = self.levels.__getitem__
+        backend = patch("remote_debugger.buttons.import_module", return_value=self.gpio)
+        self.addCleanup(backend.stop)
+        backend.start()
+        clock = patch("remote_debugger.buttons.monotonic_ns")
+        self.addCleanup(clock.stop)
+        self.clock = clock.start()
+
+    def read_at(self, buttons, milliseconds):
+        self.clock.return_value = milliseconds * 1_000_000
+        return buttons.read()
+
+    def test_setup_mapping_and_pin_scoped_cleanup(self):
+        with gpio_buttons() as buttons:
+            for index, (pin, expected) in enumerate(zip(self.PINS, Button)):
+                with self.subTest(pin=pin):
+                    time = 100 * index
+                    self.levels[pin] = 0
+                    self.assertEqual(self.read_at(buttons, time), [])
+                    self.assertEqual(self.read_at(buttons, time + 30), [expected])
+                    self.levels[pin] = 1
+                    self.assertEqual(self.read_at(buttons, time + 50), [])
+                    self.assertEqual(self.read_at(buttons, time + 80), [])
+        self.gpio.setmode.assert_called_once_with(self.gpio.BCM)
+        self.assertEqual(self.gpio.setup.call_args_list, [
+            call(pin, self.gpio.IN, pull_up_down=self.gpio.PUD_UP) for pin in self.PINS
+        ])
+        self.gpio.cleanup.assert_called_once_with(list(self.PINS))
+
+    def test_debounces_press_and_release_independently_for_each_pin(self):
+        with gpio_buttons() as buttons:
+            self.levels[6] = 0
+            self.assertEqual(self.read_at(buttons, 0), [])
+            self.levels[6] = 1
+            self.assertEqual(self.read_at(buttons, 10), [])
+            self.levels[6] = self.levels[21] = 0
+            self.assertEqual(self.read_at(buttons, 20), [])
+            self.assertEqual(self.read_at(buttons, 49), [])
+            self.assertEqual(self.read_at(buttons, 50), [Button.UP, Button.KEY1])
+            self.assertEqual(self.read_at(buttons, 100), [])
+
+            self.levels[6] = 1
+            self.assertEqual(self.read_at(buttons, 110), [])
+            self.levels[6] = 0
+            self.assertEqual(self.read_at(buttons, 120), [])
+            self.assertEqual(self.read_at(buttons, 150), [])
+            self.levels[6] = 1
+            self.assertEqual(self.read_at(buttons, 160), [])
+            self.assertEqual(self.read_at(buttons, 190), [])
+            self.levels[6] = 0
+            self.assertEqual(self.read_at(buttons, 200), [])
+            self.assertEqual(self.read_at(buttons, 230), [Button.UP])
+
+    def test_held_at_start_requires_release_before_press(self):
+        self.levels[13] = 0
+        with gpio_buttons() as buttons:
+            self.assertEqual(self.read_at(buttons, 50), [])
+            self.levels[13] = 1
+            self.assertEqual(self.read_at(buttons, 60), [])
+            self.assertEqual(self.read_at(buttons, 90), [])
+            self.levels[13] = 0
+            self.assertEqual(self.read_at(buttons, 100), [])
+            self.assertEqual(self.read_at(buttons, 130), [Button.CENTER])
+
+    def test_setup_failure_cleans_previously_configured_pins(self):
+        self.gpio.setup.side_effect = [None, None, RuntimeError("GPIO unavailable")]
+        with self.assertRaisesRegex(RuntimeError, "GPIO unavailable"), gpio_buttons():
+            self.fail("Setup failure should not enter the input context")
+        self.gpio.cleanup.assert_called_once_with([6, 19])
+
+
+class ButtonFeedbackTests(unittest.TestCase):
+    def test_headless_emulator_maps_keys_and_ignores_unrelated_events(self):
+        import pygame
+
+        keys = (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT,
+                pygame.K_RETURN, pygame.K_q, pygame.K_a, pygame.K_z)
+        for hat in ("1.44", "1.3"):
+            with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
+                seen = []
+
+                def render_and_post(device, button=None):
+                    render_hello(device, button)
+                    seen.append(button)
+                    if button is None:
+                        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x))
+                        pygame.event.post(pygame.event.Event(pygame.KEYUP, key=pygame.K_UP))
+                        for key in keys:
+                            pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key))
+                        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+
+                with patch("remote_debugger.app.render_hello", side_effect=render_and_post):
+                    run_emulator(hat)
+                self.assertEqual(seen, [None, *Button])
+
+    def test_pi_renders_press_and_releases_inputs_on_interrupt(self):
+        previous_handler = signal.getsignal(signal.SIGTERM)
+        with (
+            patch("remote_debugger.app.create_lcd") as create,
+            patch("remote_debugger.app.gpio_buttons") as source,
+            patch("remote_debugger.app.render_hello") as render,
+            patch("remote_debugger.app.sleep", side_effect=KeyboardInterrupt),
+        ):
+            context = source.return_value
+            context.__enter__.return_value.read.return_value = [Button.CENTER]
+            with self.assertRaises(KeyboardInterrupt):
+                run_lcd("1.44")
+
+        self.assertEqual(render.call_args_list, [
+            call(create.return_value), call(create.return_value, Button.CENTER)
+        ])
+        context.__exit__.assert_called_once()
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)

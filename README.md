@@ -3,8 +3,8 @@
 Remote debugger for ARM micro-controllers (primarily STM32) that runs on
 Raspberry PI Zero W with attached USB probe and Waveshare 1.44 or 1.3 display hat.
 
-The current app displays **Hello, world!** only. It has no menus, HAT button
-handling, networking, or debugger features yet.
+The current app displays **Hello, world!** and the last button pressed. It has
+no menus, networking, or debugger features yet.
 
 ## Desktop emulator
 
@@ -28,7 +28,24 @@ source, install your distribution's SDL2, SDL2_image, and SDL2_ttf development
 packages first so Luma can load its PNG assets and initialize fonts.
 
 Run the local tests with `python -m unittest discover -s tests -v`. The
-emulator tests use SDL's dummy display, and the Pi tests mock the LCD and SPI.
+emulator tests use SDL's dummy display, and the Pi tests mock LCD, SPI, and GPIO.
+
+## Button controls
+
+Focus the emulator window before pressing keys. Both Waveshare HATs use the
+same active-low GPIO inputs with pull-ups. Each debounced HAT press is reported
+once; holding a button does not repeat it.
+
+| HAT button | Emulator key | GPIO (BCM) |
+|---|---|---:|
+| Up | Up arrow | 6 |
+| Down | Down arrow | 19 |
+| Left | Left arrow | 5 |
+| Right | Right arrow | 26 |
+| D-pad center | Enter | 13 |
+| Key 1 | Q | 21 |
+| Key 2 | A | 20 |
+| Key 3 | Z | 16 |
 
 ## Build the Python package
 
