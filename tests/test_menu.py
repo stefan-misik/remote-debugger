@@ -1,11 +1,14 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from PIL import Image, ImageDraw
+
 from remote_debugger.app import root_screen
 from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button as Key
 from remote_debugger.ui.controls import Button, RowContainer, Title
+from remote_debugger.ui.drawing import text, text_mask, viewport_text
 from remote_debugger.ui.events import Action, Direct
 from remote_debugger.ui.icons import Icon
 from remote_debugger.ui.menu import MenuScreen
@@ -14,10 +17,10 @@ from remote_debugger.ui.widget import Container
 
 
 class MenuTests(unittest.TestCase):
-    def open_menu(self, menu, size=(128, 128)):
+    def open_menu(self, menu, size=(128, 128), **options):
         self.device = Mock(size=size, mode="RGB")
         self.application = Mock()
-        self.ui = UIManager(LumaDisplay(self.device), menu, self.application)
+        self.ui = UIManager(LumaDisplay(self.device), menu, self.application, **options)
         return self.ui
 
     @property
@@ -134,6 +137,120 @@ class MenuTests(unittest.TestCase):
                         self.assertEqual(self.frame.getpixel((tip + dx * m.scale, mid + dy * m.scale)), color)
                     ui.press(Key.DOWN)
                 self.assertTrue(menu.detail[-1].endswith("2"))
+
+    def test_unselected_overflow_fades_only_inside_the_label_area(self):
+        for size in HAT_SIZES.values():
+            for enabled, color in [(True, 'white'), (False, '#8998a5')]:
+                with self.subTest(size=size, enabled=enabled):
+                    row = Button('long', 'W' * 40, icon=Icon.WIFI,
+                                 open_screen=Container, enabled=enabled)
+                    ui = self.open_menu(MenuScreen('Menu', [Button('top', 'Top'), row]), size)
+                    x, y, width, height = row.rect
+                    start = row.label_x
+                    end = start + row._label_width
+                    band = 3 * row.m.pad
+                    full = Image.new('RGB', size)
+                    actual = self.frame
+                    text(ImageDraw.Draw(full), row.m, start, y + (height - row.m.height) // 2,
+                         row.label, color)
+                    before_fade = (start, y, end - band, y + height)
+                    self.assertIsNotNone(full.crop(before_fade).getbbox())
+                    self.assertEqual(actual.crop(before_fade), full.crop(before_fade))
+                    faded = (end - band, y, end, y + height)
+                    self.assertNotEqual(actual.crop(faded), full.crop(faded))
+                    self.assertIsNotNone(actual.crop(faded).getbbox())
+                    self.assertIsNone(actual.crop((end - 1, y, end, y + height)).getbbox())
+                    ui.sendTo(row, Direct('label', ''))
+                    for bounds in [(x, y, start, y + height), (end, y, x + width, y + height)]:
+                        self.assertEqual(actual.crop(bounds), self.frame.crop(bounds))
+
+    def test_selected_overflow_reuses_full_text_mask_at_both_scales(self):
+        for scale in (1, 2):
+            with self.subTest(scale=scale), patch(
+                    'remote_debugger.ui.controls.text_mask', wraps=text_mask) as rasterize:
+                clock = Mock(return_value=0.0)
+                row = Button('long', 'Scrolling label: Ag|_() ' * 2, open_screen=Container)
+                menu = MenuScreen('Menu', [row])
+                ui = self.open_menu(menu, clock=clock, ui_scale=scale)
+                mask = row._scroll_mask
+                _, y, _, height = row.rect
+                width = row._label_width
+                bounds = (row.label_x, y, row.label_x + width, y + height)
+                self.assertEqual(mask.size, (row.m.width(row.label), height))
+
+                def check_frame(offset):
+                    expected = Image.new('RGB', (width, height))
+                    canvas = ImageDraw.Draw(expected)
+                    canvas.rectangle((0, 0, width - 1, height - 2), fill='white')
+                    viewport_text(canvas, row.m, 0, 0, width, height, row.label,
+                                  'black', offset=offset)
+                    self.assertEqual(self.frame.crop(bounds), expected)
+                    self.assertIs(row._scroll_mask, mask)
+
+                check_frame(0)
+                clock.return_value += Button.SCROLL_PAUSE
+                ui._animate_if_due()
+                self.assertEqual(row._scroll_offset, scale)
+                check_frame(scale)
+
+                menu.invalidateLayout()
+                ui.press(Key.UP)
+                self.assertEqual(row._scroll_offset, scale)
+                check_frame(scale)
+
+                for _ in range((row._overflow - 1) // scale):
+                    clock.return_value += 1.0
+                    ui._animate_if_due()
+                self.assertEqual(row._scroll_offset, row._overflow)
+                check_frame(row._overflow)
+                clock.return_value += Button.SCROLL_PAUSE
+                ui._animate_if_due()
+                check_frame(row._overflow - scale)
+                rasterize.assert_called_once_with(row.m, row.m.width(row.label), height, row.label)
+                row.selected = False
+                self.assertIsNone(row._scroll_mask)
+
+    def test_scroll_restarts_on_label_change_and_after_cover(self):
+        clock = Mock(return_value=0.0)
+        row = Button('long', 'Scrolling label ' * 3, open_screen=lambda: MenuScreen('Child', []))
+        menu = MenuScreen('Menu', [row, Button('short', 'Short')])
+        ui = self.open_menu(menu, clock=clock)
+        startup = self.frame.copy()
+        clock.return_value = 1.0
+        ui._animate_if_due()
+        self.assertEqual(row._scroll_offset, 1)
+        self.assertNotEqual(self.frame, startup)
+        menu.invalidateLayout()
+        ui.press(Key.UP)
+        self.assertEqual(row._scroll_offset, 1)
+        ui.press(Key.CENTER)
+        self.assertIsNone(row._scroll_offset)
+        self.assertIsNone(row._scroll_mask)
+        self.assertIsNone(ui._animation_delay())
+        clock.return_value = 10.0
+        ui.press(Key.LEFT)
+        self.assertEqual(self.frame, startup)
+        self.assertEqual(ui._animation_delay(), 1.0)
+        clock.return_value = 11.0
+        ui._animate_if_due()
+        self.assertEqual(row._scroll_offset, 1)
+        original_mask = row._scroll_mask
+        ui.sendTo(row, Direct('label', 'Replacement label ' * 3))
+        self.assertIsNone(row._scroll_offset)
+        replacement_mask = row._scroll_mask
+        self.assertIsNotNone(replacement_mask)
+        self.assertIsNot(replacement_mask, original_mask)
+        self.assertEqual(ui._animation_delay(), 1.0)
+        ui.press(Key.DOWN)
+        self.assertIsNone(row._scroll_mask)
+        self.assertIsNone(ui._animation_delay())
+        ui.press(Key.UP)
+        self.assertIsNotNone(row._scroll_mask)
+        self.assertIsNot(row._scroll_mask, replacement_mask)
+        self.assertEqual(ui._animation_delay(), 1.0)
+        row.enabled = False
+        self.assertIsNone(row._scroll_mask)
+        self.assertIsNone(ui._animation_delay())
 
     def test_empty_disabled_hidden_and_placeholder_rows(self):
         empty = MenuScreen("Empty", [])

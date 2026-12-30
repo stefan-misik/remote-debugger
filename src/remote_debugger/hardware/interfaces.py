@@ -32,8 +32,11 @@ class Display(ABC):
 
 class Input(ABC):
     @abstractmethod
-    def poll(self, *, wait: bool) -> list[Button | None]:
-        """Read ready presses in order. Empty means idle/woken, None marks close."""
+    def poll(self, *, wait: bool, timeout: float | None = None) -> list[Button | None]:
+        """Read ready presses in order, waiting at most timeout seconds if given.
+
+        Empty means idle/woken, None marks close.
+        """
 
     @abstractmethod
     def wake(self) -> None:

@@ -140,6 +140,13 @@ class Widget(ABC):
         scale = self.ui.ui_scale if self._tree is not None else None
         return metrics(width >= 180 if scale is None else scale == 2)
 
+    def _animate(self, now: float, clip: Rect) -> float | None:
+        """Update a visible widget and return its next monotonic deadline, if any."""
+        return None
+
+    def _reset_animation(self) -> None:
+        """End animation when the widget leaves the visible tree."""
+
     @abstractmethod
     def paintTo(self, canvas: ImageDraw, rect: Rect) -> None:
         """Paint this widget only. The framework paints children afterwards."""

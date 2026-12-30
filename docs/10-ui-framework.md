@@ -222,8 +222,13 @@ The application reports operation failures separately from format errors.
 - Choose legible font and icon sizes for each display. Derive row height
 	from the taller of the font and icon plus padding. Measure text in pixels
 	after reserving space for icons, indicators and any scrollbar.
-- Shorten overflowing titles and labels with an ellipsis. If that makes two
-	choices indistinguishable, show the selected label in a wrapping detail area.
+- Shorten overflowing titles with an ellipsis. An unselected overflowing button
+	label fades at the right edge of its text area instead of showing an ellipsis.
+	A selected overflowing label is clipped in place for one second, then scrolls
+	back and forth every 50 ms (one pixel at 1× scale, two at 2×), pausing for
+	one second at each end.
+	If shortened captions make choices indistinguishable, also show the selected
+	label in a wrapping detail area.
 - Keep input focus separate from presentation; don't draw a focus outline.
 	Mark selection with a filled row, even without focus, and disabled items
 	with a muted style and a non-color cue.

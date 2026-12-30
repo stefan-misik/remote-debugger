@@ -38,12 +38,14 @@ class MenuScreen(RowContainer):
         super().remove(child)
 
     def _select(self, index: int | None) -> None:
-        if self._selection is not None and self._selection.parent is self:
+        item = self._rows[index] if index is not None else None
+        if (self._selection is not None and self._selection is not item
+                and self._selection.parent is self):
             self._selection.selected = False
         self.selected = index
-        self._selection = self._rows[index] if index is not None else None
-        if self._selection is not None:
-            self._selection.selected = True
+        self._selection = item
+        if item is not None:
+            item.selected = True
 
     def _ambiguous(self) -> bool:
         item = self._selection

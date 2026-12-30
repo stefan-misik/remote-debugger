@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from math import ceil
 
 from . import HAT_SIZES
 from .display import LumaDisplay
@@ -26,9 +27,11 @@ class _Keyboard(Input):
     def wake(self) -> None:
         self._pygame.event.post(self._pygame.event.Event(self._wake_event))
 
-    def poll(self, *, wait: bool) -> list[Button | None]:
+    def poll(self, *, wait: bool, timeout: float | None = None) -> list[Button | None]:
         pygame = self._pygame
-        events = [pygame.event.wait(100)] if wait else []
+        # Pygame treats a zero-millisecond timeout as an indefinite wait.
+        milliseconds = 100 if timeout is None else ceil(min(0.1, timeout) * 1000)
+        events = [pygame.event.wait(milliseconds)] if wait and milliseconds > 0 else []
         events.extend(pygame.event.get())
         presses = []
         for event in events:

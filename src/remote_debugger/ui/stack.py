@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
 from threading import get_ident
+from time import monotonic
 
 from PIL import Image, ImageDraw
 
@@ -63,7 +64,7 @@ def paint(root: Widget, frame: Image.Image) -> None:
 class UIManager:
     def __init__(self, display: Display, home: Widget,
                  on_action: Callable[[Action], None] | None = None, *, limit: int = 256,
-                 ui_scale: int | None = None):
+                 clock: Callable[[], float] = monotonic, ui_scale: int | None = None):
         if ui_scale not in (None, 1, 2):
             raise ValueError("UI scale must be 1 or 2")
         self._owner = get_ident()
@@ -78,6 +79,9 @@ class UIManager:
         self._limit = limit
         self._pending: deque[Callable[[], None]] = deque()
         self._running = False
+        self._clock = clock
+        self._animations: set[Widget] = set()
+        self._animation_deadline: float | None = None
         self._submit(lambda: self._push(home, None))
 
     @property
@@ -97,6 +101,40 @@ class UIManager:
         if get_ident() != self._owner:
             raise RuntimeError("Post updates to the UI loop from other threads")
 
+    def _animation_delay(self) -> float | None:
+        if self._animation_deadline is not None:
+            return max(0.0, self._animation_deadline - self._clock())
+        return None
+
+    def _animate_if_due(self) -> None:
+        if self._animation_delay() == 0:
+            self._submit(lambda: None)
+
+    def _update_animations(self, tree: _Tree) -> None:
+        now = self._clock()
+        if not tree.dirty and (self._animation_deadline is None or now < self._animation_deadline):
+            return
+        tree.ensure_layout()
+        active: dict[Widget, float] = {}
+
+        def visit(widget: Widget, bounds: Rect) -> None:
+            if not widget.visible:
+                return
+            clip = bounds.intersect(widget.rect)
+            if not clip.width or not clip.height:
+                return
+            deadline = widget._animate(now, clip)
+            if deadline is not None:
+                active[widget] = deadline
+            for child in widget.children:
+                visit(child, clip)
+
+        visit(tree.root, self.bounds)
+        for widget in self._animations.difference(active):
+            widget._reset_animation()
+        self._animations = set(active)
+        self._animation_deadline = min(active.values(), default=None)
+
     def _submit(self, request: Callable[[], None]) -> bool:
         """An outer call starts a turn; calls inside handlers append to its FIFO."""
         self._check_thread()
@@ -114,9 +152,9 @@ class UIManager:
             if self._remaining < 0:
                 logging.getLogger(__name__).error("UI deferred request limit exceeded")
             tree = self._stack[-1]
+            self._update_animations(tree)
             if not tree.dirty:
                 return False
-            tree.ensure_layout()
             frame = Image.new(self._device.mode, self._device.size)
             paint(tree.root, frame)
             self._device.display(frame)
@@ -144,6 +182,9 @@ class UIManager:
 
     def _detach(self, widget: Widget) -> None:
         for node in widget.walk():
+            if node in self._animations:
+                node._reset_animation()
+                self._animations.remove(node)
             del self._members[node.attachment]
             self._operations.pop(node.attachment, None)
             node._detach()

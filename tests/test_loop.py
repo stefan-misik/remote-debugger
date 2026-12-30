@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event, get_ident
 from unittest.mock import Mock
 
+from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button as Key, Input
 from remote_debugger.ui.controls import Button
@@ -19,7 +20,7 @@ class FakeInput(Input):
         self.waiting = Event()
         self.woken = Event()
 
-    def poll(self, *, wait):
+    def poll(self, *, wait, timeout=None):
         if wait and not self.keys:
             self.waiting.set()
             if not self.woken.wait(2):
@@ -94,6 +95,69 @@ class LoopTests(unittest.TestCase):
         ui.pop(modal)
         self.assertEqual(label.caption, "New")
         self.assertEqual(self.device.display.call_count, 3)
+
+    def test_idle_marquee_respects_display_scale_and_pauses_at_both_ends(self):
+        for hat, scale, override in [('1.44', 1, None), ('1.3', 2, None),
+                                     ('1.44', 2, 2), ('1.3', 1, 1)]:
+            with self.subTest(hat=hat, override=override):
+                self.check_marquee(HAT_SIZES[hat], scale, override)
+
+    def check_marquee(self, size, scale, override):
+        now = 0.0
+        row = Button('long', 'W' * 30)
+        device = Mock(size=size, mode='RGB')
+        ui = UIManager(LumaDisplay(device), MenuScreen('Menu', [row]),
+                   clock=lambda: now, ui_scale=override)
+        buttons = Mock(spec=Input)
+        buttons.poll.return_value = []
+        loop = UILoop(ui, buttons)
+        end = row._overflow
+        self.assertGreater(end, 2 * scale)
+        initial = device.display.call_args.args[0]
+        loop.step()
+        buttons.poll.assert_called_with(wait=True, timeout=1.0)
+        device.display.assert_called_once()
+        now = 0.99
+        loop.step()
+        device.display.assert_called_once()
+        now = 1.0
+        loop.step()
+        buttons.poll.assert_called_with(wait=True, timeout=0.0)
+        self.assertEqual(row._scroll_offset, scale)
+        self.assertAlmostEqual(ui._animation_delay(), 0.05)
+        first = device.display.call_args.args[0]
+        now += 1.0  # Late turns still move just one step.
+        loop.step()
+        second = device.display.call_args.args[0]
+        left, top = row.label_x, row.rect.y
+        right, bottom = left + row._label_width, top + row.rect.height
+        self.assertEqual(initial.crop((left + scale, top, right, bottom)),
+                         first.crop((left, top, right - scale, bottom)))
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.crop((left + scale, top, right, bottom)),
+                         second.crop((left, top, right - scale, bottom)))
+        self.assertEqual(first.crop((0, top, left, bottom)), second.crop((0, top, left, bottom)))
+        self.assertEqual(first.crop((right, top, size[0], bottom)),
+                         second.crop((right, top, size[0], bottom)))
+        self.assertEqual(row._scroll_offset, 2 * scale)
+        for offset in [*range(3 * scale, end, scale), end]:
+            now += 1.0
+            loop.step()
+            self.assertEqual(row._scroll_offset, offset)
+        frames = device.display.call_count
+        now += 0.5
+        loop.step()
+        self.assertEqual(device.display.call_count, frames)
+        now += 0.5
+        for offset in [*range(end - scale, 0, -scale), 0]:
+            loop.step()
+            self.assertEqual(row._scroll_offset, offset)
+            if offset:
+                now += 1.0
+        self.assertEqual(ui._animation_delay(), 1.0)
+        now += 1.0
+        loop.step()
+        self.assertEqual(row._scroll_offset, scale)
 
     def test_scan_replies_bound_at_request_and_never_coalesce_completions(self):
         actions = []

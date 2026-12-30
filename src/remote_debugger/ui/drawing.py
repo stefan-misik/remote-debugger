@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from PIL import ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from .icons import ICON_SIZE
 
@@ -65,3 +65,29 @@ def metrics(large: bool) -> Metrics:
 def text(canvas, m: Metrics, x: int, y: int, label: str, fill="white") -> None:
     left = m.font.getbbox(label)[0]
     canvas.text((x - left, y - m.top), label, font=m.font, fill=fill)
+
+
+@lru_cache(maxsize=16)
+def _fade_mask(width: int, height: int, fade: int) -> Image.Image:
+    fade = min(width, fade)
+    gradient = [255] * (width - fade) + [255 * i // fade for i in range(fade - 1, -1, -1)]
+    mask = Image.new("L", (width, height))
+    mask.putdata(gradient * height)
+    return mask
+
+
+def text_mask(m: Metrics, width: int, height: int, label: str, *, offset: int = 0) -> Image.Image:
+    """Rasterize vertically centered text into a grayscale coverage mask."""
+    ink = Image.new("L", (width, height))
+    text(ImageDraw.Draw(ink), m, -offset, (height - m.height) // 2, label, 255)
+    return ink
+
+
+def viewport_text(canvas, m: Metrics, x: int, y: int, width: int, height: int,
+                  label: str, fill, *, offset: int = 0, fade: int = 0) -> None:
+    if width <= 0 or height <= 0:
+        return
+    ink = text_mask(m, width, height, label, offset=offset)
+    if fade:
+        ink = ImageChops.multiply(ink, _fade_mask(width, height, fade))
+    canvas.bitmap((x, y), ink, fill=fill)

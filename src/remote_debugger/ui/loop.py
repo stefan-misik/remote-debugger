@@ -39,7 +39,8 @@ class UILoop:
         if not self._buttons:
             with self._lock:
                 wait = not self._updates
-            self._buttons.extend(self._input.poll(wait=wait))
+            timeout = self.ui._animation_delay() if wait else None
+            self._buttons.extend(self._input.poll(wait=wait, timeout=timeout))
         with self._lock:
             if self._updates and (not self._buttons or not self._prefer_button):
                 update = self._updates.popleft()
@@ -60,6 +61,8 @@ class UILoop:
             if key is None:
                 return False
             self.ui.press(key)
+        else:
+            self.ui._animate_if_due()
         return True
 
     def run(self) -> None:

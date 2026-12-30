@@ -62,9 +62,9 @@ class _GpioButtons(Input):
     def wake(self) -> None:
         self._wake.set()
 
-    def poll(self, *, wait: bool) -> list[Button | None]:
+    def poll(self, *, wait: bool, timeout: float | None = None) -> list[Button | None]:
         if wait:
-            self._wake.wait(POLL_INTERVAL)
+            self._wake.wait(POLL_INTERVAL if timeout is None else min(POLL_INTERVAL, timeout))
         self._wake.clear()
         return self.read()
 
