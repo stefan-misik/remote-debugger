@@ -62,10 +62,14 @@ def paint(root: Widget, frame: Image.Image) -> None:
 
 class UIManager:
     def __init__(self, display: Display, home: Widget,
-                 on_action: Callable[[Action], None] | None = None, *, limit: int = 256):
+                 on_action: Callable[[Action], None] | None = None, *, limit: int = 256,
+                 ui_scale: int | None = None):
+        if ui_scale not in (None, 1, 2):
+            raise ValueError("UI scale must be 1 or 2")
         self._owner = get_ident()
         self._device = display.device
         self.bounds = Rect(0, 0, *self._device.size)
+        self._ui_scale = ui_scale
         self._on_action = on_action
         self._stack: list[_Tree] = []
         self._members: dict[Attachment, Widget] = {}
@@ -75,6 +79,11 @@ class UIManager:
         self._pending: deque[Callable[[], None]] = deque()
         self._running = False
         self._submit(lambda: self._push(home, None))
+
+    @property
+    def ui_scale(self) -> int | None:
+        """The preset override, or None for width-based selection."""
+        return self._ui_scale
 
     @property
     def top(self) -> Widget:

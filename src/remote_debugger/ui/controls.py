@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from .drawing import metrics, text
+from .drawing import text
 from .events import Action, Direct
 from .icons import Icon, draw_icon
 from .widget import Container, Rect, Widget
@@ -52,7 +52,7 @@ class Label(Widget):
 class Title(Label):
     def layout(self, rect: Rect) -> None:
         super().layout(rect)
-        self.m = metrics(rect.width >= 180)
+        self.m = self._metrics(rect.width)
         self.caption = self.m.fit(self.label, rect.width - 4 * self.m.pad)
 
     def paintTo(self, canvas, rect: Rect) -> None:
@@ -96,7 +96,7 @@ class Button(Label):
 
     def layout(self, rect: Rect) -> None:
         super().layout(rect)
-        self.m = m = metrics(rect.width >= 180)
+        self.m = m = self._metrics(rect.width)
         self.label_x = rect.x + m.pad + (m.icon + m.pad if self.gutter else 0)
         indicator = m.icon + m.pad if self.open_screen or not self.enabled else 0
         self.caption = m.fit(self.label, rect.x + rect.width - m.pad - indicator - self.label_x)

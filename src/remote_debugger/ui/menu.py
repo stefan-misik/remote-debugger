@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from ..hardware.interfaces import Button as Key
 from .controls import Button, RowContainer, Title
-from .drawing import metrics, text
+from .drawing import text
 from .events import ButtonPress, Direct
 from .widget import Rect, Widget
 
@@ -93,7 +93,7 @@ class MenuScreen(RowContainer):
     def layout(self, rect: Rect) -> None:
         Widget.layout(self, rect)
         x, y, width, height = rect
-        self.m = m = metrics(width >= 180)
+        self.m = m = self._metrics(width)
         self.margin = m.pad + 1
         self.rows_y = y
         if self.title.visible:

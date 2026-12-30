@@ -20,12 +20,19 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[emulator,build]'
 remote-debugger                 # 1.44-inch HAT, 128×128
-remote-debugger --hat 1.3       # 1.3-inch HAT, 240×240
+remote-debugger --hat 1.3        # 1.3-inch HAT, 240×240
+remote-debugger --hat 1.3 --ui-scale 1  # Compact UI on the 1.3-inch HAT
 ```
+
+Use `--ui-scale 1` for the compact UI or `--ui-scale 2` for the large UI on
+either backend. This does not change the display resolution or emulator window
+size. Without the option, the 1.44-inch HAT uses scale 1 and the 1.3-inch HAT
+uses scale 2 by default.
 
 In VS Code, install the **Python** and **Python Debugger** extensions and use
 **Python: Select Interpreter** to select the project virtual environment. In
-**Run and Debug**, select **Emulator: 1.44-inch HAT** or **Emulator: 1.3-inch HAT**.
+**Run and Debug**, select **Emulator: 1.44-inch HAT**, **Emulator: 1.3-inch HAT**,
+or **Emulator: 1.3-inch HAT (1× UI scale)**.
 Press **F5** to debug or **Ctrl+F5** to run without debugging.
 
 Close the Luma/Pygame window or press Escape to exit. If Pygame is built from

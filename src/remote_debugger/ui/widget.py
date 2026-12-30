@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from PIL.ImageDraw import ImageDraw
 
+from .drawing import Metrics, metrics
 from .events import Attachment, ButtonPress, Command, Notification
 
 if TYPE_CHECKING:
@@ -134,6 +135,10 @@ class Widget(ABC):
 
     def layout(self, rect: Rect) -> None:
         self._rect = Rect(*rect)
+
+    def _metrics(self, width: int) -> Metrics:
+        scale = self.ui.ui_scale if self._tree is not None else None
+        return metrics(width >= 180 if scale is None else scale == 2)
 
     @abstractmethod
     def paintTo(self, canvas: ImageDraw, rect: Rect) -> None:

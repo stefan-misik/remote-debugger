@@ -5,7 +5,7 @@ from string import ascii_letters, digits, punctuation
 
 from ..hardware.interfaces import Button as Key
 from .controls import Title
-from .drawing import metrics, text
+from .drawing import text
 from .events import ButtonPress, Direct
 from .widget import Container, Rect, Widget
 
@@ -67,7 +67,7 @@ class TextField(Widget):
 
     def layout(self, rect: Rect) -> None:
         super().layout(rect)
-        self.m = m = metrics(rect.width >= 180)
+        self.m = m = self._metrics(rect.width)
         cells, cursor = self._cells()
         self.box = Rect(rect.x + m.pad, rect.y + m.pad, rect.width - 2 * m.pad,
                         m.height + 2 * m.pad + 2)
@@ -171,7 +171,7 @@ class _Editor(Container):
     def layout(self, rect: Rect) -> None:
         Widget.layout(self, rect)
         x, y, width, height = rect
-        header = metrics(width >= 180).header if self.title.visible else 0
+        header = self._metrics(width).header if self.title.visible else 0
         if self.title.visible:
             self.title.layout(Rect(x, y, width, header))
         if self.field.visible:

@@ -86,21 +86,23 @@ def root_screen() -> MenuScreen:
     return _HOME.screen()
 
 
-def run(display: Display, buttons: Input) -> None:
-    UILoop(UIManager(display, root_screen()), buttons).run()
+def run(display: Display, buttons: Input, *, ui_scale: int | None = None) -> None:
+    UILoop(UIManager(display, root_screen(), ui_scale=ui_scale), buttons).run()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("emulator", "pi"), default="emulator")
     parser.add_argument("--hat", choices=HATS, help="Waveshare HAT size in inches")
+    parser.add_argument("--ui-scale", type=int, choices=(1, 2),
+                        help="override the automatic UI scale (1: compact, 2: large)")
     args = parser.parse_args(argv)
     if args.backend == "pi" and args.hat is None:
         parser.error("--backend pi requires --hat")
 
     try:
         with open_devices(args.backend, args.hat or "1.44") as devices:
-            run(devices.display, devices.input)
+            run(devices.display, devices.input, ui_scale=args.ui_scale)
     except KeyboardInterrupt:
         pass
     except ImportError as error:

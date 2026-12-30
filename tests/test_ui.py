@@ -65,6 +65,24 @@ class EditorTests(unittest.TestCase):
         device.display.assert_called_once()
         application.assert_called_once_with(Action("apply", "b"))
 
+    def test_scale_override_applies_to_menu_and_editor_widgets(self):
+        for hat, scale in (("1.44", 2), ("1.3", 1)):
+            with self.subTest(hat=hat, scale=scale):
+                device = Mock(size=HAT_SIZES[hat], mode="RGB")
+                editor = TextEditor("Name", "a")
+                row = Button("name", "Edit name", open_screen=lambda: editor)
+                menu = MenuScreen("Settings", [row])
+                expected = metrics(scale == 2)
+                ui = UIManager(LumaDisplay(device), menu, ui_scale=scale)
+                self.assertIs(menu.m, expected)
+                self.assertIs(menu.title.m, expected)
+                self.assertIs(row.m, expected)
+                ui.press(Key.CENTER)
+                self.assertIs(ui.top, editor)
+                self.assertIs(editor.title.m, expected)
+                self.assertIs(editor.field.m, expected)
+                self.assertEqual(editor.field.rect.y, expected.header)
+
     def test_text_confirm_cancel_and_consumed_boundaries(self):
         editor = TextEditor("Name", "a", alphabet="abc", max_length=2)
         self.open(editor)

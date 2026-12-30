@@ -16,7 +16,7 @@ class _Buttons(Input):
     def __init__(self, presses=()):
         self._presses = presses
 
-    def poll(self, *, wait):
+    def poll(self, *, wait, timeout=None):
         return [*self._presses, None]
 
     def wake(self):
@@ -56,20 +56,38 @@ class DisplayTests(unittest.TestCase):
         import pygame
 
         cases = (
-            ("1.44", pygame.event.Event(pygame.QUIT)),
-            ("1.3", pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)),
+            ("1.44", None, pygame.event.Event(pygame.QUIT)),
+            ("1.3", None, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)),
+            ("1.44", 2, pygame.event.Event(pygame.QUIT)),
+            ("1.3", 1, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)),
         )
-        for hat, exit_event in cases:
-            with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
+        for hat, scale, exit_event in cases:
+            with self.subTest(hat=hat, scale=scale), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
                 with open_devices("emulator", hat) as devices:
                     pygame.event.post(exit_event)
-                    run(devices.display, devices.input)
+                    run(devices.display, devices.input, ui_scale=scale)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
                     black = pygame.mask.from_threshold(surface, (0, 0, 0), (1, 1, 1))
                     self.assertLess(black.count(), surface.get_width() * surface.get_height())
                 self.assertFalse(pygame.display.get_init())
+
+    def test_scale_override_changes_home_and_submenu_without_resizing(self):
+        for hat, override in (("1.44", 2), ("1.3", 1)):
+            with self.subTest(hat=hat):
+                size = HAT_SIZES[hat]
+                device = Mock(size=size, mode="RGB")
+                presses = (Button.CENTER, Button.LEFT)
+                run(LumaDisplay(device), _Buttons(presses))
+                default_frames = [call.args[0] for call in device.display.call_args_list]
+                device.display.reset_mock()
+                run(LumaDisplay(device), _Buttons(presses), ui_scale=override)
+                frames = [call.args[0] for call in device.display.call_args_list]
+                self.assertEqual([frame.size for frame in frames], [size] * 3)
+                self.assertNotEqual(frames[0], default_frames[0])
+                self.assertNotEqual(frames[1], default_frames[1])
+                self.assertEqual(frames[0], frames[2])
 
     def test_shared_loop_redraws_only_when_menu_changes(self):
         device = Mock(width=128, height=128, size=(128, 128), mode="RGB")
@@ -82,8 +100,12 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(selected, restored)
 
     def test_cli_selects_devices_and_runs_shared_loop(self):
-        for args, expected in (([], ("emulator", "1.44")),
-                               (["--backend", "pi", "--hat", "1.3"], ("pi", "1.3"))):
+        for args, expected, scale in (
+            ([], ("emulator", "1.44"), None),
+            (["--backend", "pi", "--hat", "1.3"], ("pi", "1.3"), None),
+            (["--hat", "1.3", "--ui-scale", "1"], ("emulator", "1.3"), 1),
+            (["--backend", "pi", "--hat", "1.44", "--ui-scale", "2"], ("pi", "1.44"), 2),
+        ):
             with self.subTest(args=args):
                 with patch("remote_debugger.app.open_devices") as factory:
                     with patch("remote_debugger.app.run") as run_app:
@@ -92,8 +114,19 @@ class DisplayTests(unittest.TestCase):
                         devices = context.__enter__.return_value
                         main(args)
                         factory.assert_called_once_with(*expected)
-                        run_app.assert_called_once_with(devices.display, devices.input)
+                        run_app.assert_called_once()
+                        self.assertEqual(run_app.call_args.args, (devices.display, devices.input))
+                        self.assertEqual(run_app.call_args.kwargs["ui_scale"], scale)
                         context.__exit__.assert_called_once_with(None, None, None)
+
+    def test_cli_rejects_invalid_scale_before_opening_devices(self):
+        for scale in ("0", "3", "1.5"):
+            with self.subTest(scale=scale), patch("sys.stderr"):
+                with patch("remote_debugger.app.open_devices") as factory:
+                    with self.assertRaises(SystemExit) as result:
+                        main(["--ui-scale", scale])
+                    self.assertEqual(result.exception.code, 2)
+                    factory.assert_not_called()
 
     def test_pi_cli_requires_hat(self):
         with patch("sys.stderr"), self.assertRaises(SystemExit) as result:
