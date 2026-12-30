@@ -1,153 +1,189 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from PIL import Image
+
 from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
-from remote_debugger.hardware.interfaces import Button
-from remote_debugger.ui.drawing import text
-from remote_debugger.ui.editors import IntegerEditor, IPv4Editor, PasswordEditor, TextEditor
-from remote_debugger.ui.menu import MenuItem, MenuScreen
-from remote_debugger.ui.stack import Destination, Emission, Response, Screen, ScreenStack, UIEvent
-
-
-class RecordingScreen(Screen):
-    def __init__(self):
-        self.draw = Mock()
-        self.button_response = Response()
-        self.event_response = Response(changed=True)
-        self.events = []
-        self.buttons = []
-
-    def render(self, display):
-        self.draw(display)
-
-    def on_button(self, button):
-        self.buttons.append(button)
-        return self.button_response
-
-    def on_event(self, event):
-        self.events.append(event)
-        return self.event_response
-
-
-class StackTests(unittest.TestCase):
-    def setUp(self):
-        self.display = Mock()
-        self.root, self.child = RecordingScreen(), RecordingScreen()
-        self.application = Mock()
-        self.stack = ScreenStack(self.display, self.root, self.application)
-        self.root.button_response = Response(push=self.child)
-        self.stack.press(Button.CENTER)
-
-    def test_only_top_renders_and_buttons_are_not_bubbled(self):
-        self.assertIs(self.child.parent, self.root)
-        self.assertIsNone(self.root.parent)
-        self.assertFalse(self.stack.press(Button.UP))
-        self.assertEqual(self.root.buttons, [Button.CENTER])
-        self.assertEqual(self.child.buttons, [Button.UP])
-        self.root.draw.assert_called_once_with(self.display)
-        self.child.draw.assert_called_once_with(self.display)
-
-    def test_pop_delivers_to_parent_and_can_forward_to_app(self):
-        original = UIEvent("confirmed", "example")
-        forwarded = UIEvent("apply", "example")
-        self.child.button_response = Response(pop=True, emit=Emission(Destination.PARENT, original))
-        self.root.event_response = Response(emit=Emission(Destination.APPLICATION, forwarded))
-        self.assertTrue(self.stack.press(Button.CENTER))
-        self.assertIs(self.stack.top, self.root)
-        self.assertIsNone(self.child.parent)
-        self.assertEqual(self.root.events, [original])
-        self.application.assert_called_once_with(forwarded)
-        self.assertEqual(self.root.draw.call_count, 2)
-        self.child.draw.assert_called_once()
-        self.assertFalse(self.stack.update(self.child, UIEvent("stale")))
-        self.assertEqual(self.child.events, [])
-
-    def test_application_update_does_not_render_inactive_screen(self):
-        update = UIEvent("status", "ready")
-        self.root.event_response = Response(changed=True, push=RecordingScreen())
-        self.assertFalse(self.stack.update(self.root, update))
-        self.assertIs(self.stack.top, self.child)
-        self.assertEqual(self.root.events, [update])
-        self.root.draw.assert_called_once()
-        self.assertTrue(self.stack.update(self.child, update))
-        self.assertEqual(self.child.draw.call_count, 2)
+from remote_debugger.hardware.interfaces import Button as Key
+from remote_debugger.ui.controls import Button
+from remote_debugger.ui.drawing import metrics, text
+from remote_debugger.ui.editors import IPv4Editor, IntegerEditor, PasswordEditor, TextEditor
+from remote_debugger.ui.events import Action, Direct, FocusGained
+from remote_debugger.ui.menu import MenuScreen
+from remote_debugger.ui.stack import UIManager, paint
+from remote_debugger.ui.widget import Container
 
 
 class EditorTests(unittest.TestCase):
     def open(self, editor, size=(128, 128)):
         self.device = Mock(size=size, mode="RGB")
-        self.application = Mock()
-        self.parent = RecordingScreen()
-        self.parent.button_response = Response(push=editor)
-        self.stack = ScreenStack(LumaDisplay(self.device), self.parent, self.application)
-        self.stack.press(Button.CENTER)
+        self.parent = Container()
+        self.ui = UIManager(LumaDisplay(self.device), self.parent)
+        self.parent.onEvent = Mock(return_value=False)
+        self.ui.push(self.parent, editor, recipient=self.parent)
+        self.assertIs(self.ui.focused, editor.field)
+        self.parent.onEvent.reset_mock()
 
-    def press(self, *buttons):
-        for button in buttons:
-            self.stack.press(button)
+    def press(self, *keys):
+        for key in keys:
+            self.ui.press(key)
 
-    def test_menu_opens_editor_and_restores_selection_after_confirmation(self):
+    @property
+    def results(self):
+        return [args[0] for args, _ in self.parent.onEvent.call_args_list if isinstance(args[0], Direct)]
+
+    def test_menu_opens_editor_and_updates_labels_in_one_frame_after_focus(self):
         device = Mock(size=(128, 128), mode="RGB")
-        received = Mock()
-        menu = MenuScreen("Settings", [
-            MenuItem("info", "Information"),
-            MenuItem("name", "Edit name", open_screen=lambda: TextEditor(
-                "Name", "a", alphabet="ab", destination=Destination.APPLICATION)),
-        ])
-        self.stack = ScreenStack(LumaDisplay(device), menu, received)
-        self.press(Button.DOWN, Button.CENTER, Button.UP, Button.CENTER)
-        self.assertIs(self.stack.top, menu)
+        application = Mock()
+        order = []
+
+        class Settings(MenuScreen):
+            def onEvent(self, event):
+                if isinstance(event, FocusGained):
+                    order.append("focus")
+                if isinstance(event, Direct):
+                    order.append("result")
+                    self.title.label = "Saved"
+                    self.items[1].label = event.value
+                    self.ui.sendAction(Action("apply", event.value))
+                    return True
+                return super().onEvent(event)
+
+        menu = Settings("Settings", [Button("info", "Information"),
+                        Button("name", "Edit name", open_screen=lambda: TextEditor(
+                            "Name", "a", alphabet="ab"))])
+        self.ui = UIManager(LumaDisplay(device), menu, application)
+        self.press(Key.DOWN, Key.CENTER, Key.UP)
+        order.clear()
+        device.display.reset_mock()
+        self.press(Key.CENTER)
+        self.assertIs(self.ui.top, menu)
         self.assertEqual(menu.selected, 1)
-        received.assert_called_once_with(UIEvent("value.confirmed", "b"))
+        self.assertEqual(order, ["focus", "result"])
+        self.assertEqual((menu.title.caption, menu.items[1].caption), ("Saved", "b"))
+        device.display.assert_called_once()
+        application.assert_called_once_with(Action("apply", "b"))
 
-    def test_text_confirms_to_parent_and_cancels_without_value(self):
-        self.open(TextEditor("Name", "a", alphabet="abc", max_length=2))
-        self.press(Button.RIGHT, Button.UP, Button.UP, Button.CENTER)
-        self.assertIs(self.stack.top, self.parent)
-        self.assertEqual(self.parent.events, [UIEvent("value.confirmed", "ab")])
-        self.application.assert_not_called()
-
-        self.open(TextEditor("Name", "a", alphabet="abc"))
-        self.press(Button.UP, Button.KEY3)
-        self.assertIs(self.stack.top, self.parent)
-        self.assertEqual(self.parent.events, [])
-        self.application.assert_not_called()
-
-    def test_integer_validation_and_explicit_application_destination(self):
-        editor = IntegerEditor("Count", -3, minimum=-2, maximum=3,
-                               event_name="count", destination=Destination.APPLICATION)
+    def test_text_confirm_cancel_and_consumed_boundaries(self):
+        editor = TextEditor("Name", "a", alphabet="abc", max_length=2)
         self.open(editor)
-        self.press(Button.CENTER)
-        self.assertIs(self.stack.top, editor)
-        self.application.assert_not_called()
-        self.press(Button.RIGHT, Button.DOWN, Button.CENTER)
-        self.application.assert_called_once_with(UIEvent("count", -2))
-        self.assertEqual(self.parent.events, [])
-        self.assertIs(self.stack.top, self.parent)
+        with patch.object(editor, "onEvent", wraps=editor.onEvent) as handler:
+            self.assertFalse(self.ui.press(Key.LEFT))
+            handler.assert_not_called()
+        self.press(Key.RIGHT, Key.UP, Key.UP, Key.KEY1, Key.CENTER)
+        self.assertIs(self.ui.top, self.parent)
+        self.assertEqual(self.results, [Direct("value.confirmed", "ab")])
+        self.open(TextEditor("Name", "a", alphabet="abc"))
+        self.press(Key.UP, Key.KEY3)
+        self.assertIs(self.ui.top, self.parent)
+        self.assertEqual(self.results, [])
+        with self.assertRaises(ValueError):
+            TextEditor("Name", alphabet="aa")
+        with self.assertRaises(ValueError):
+            TextEditor("Name", "abc", max_length=2)
 
-    def test_ipv4_rejects_an_invalid_octet_and_normalizes_output(self):
+    def test_integer_validation_and_custom_result(self):
+        editor = IntegerEditor("Count", -3, minimum=-2, maximum=3, event_name="count")
+        self.open(editor)
+        self.press(Key.CENTER)
+        self.assertIs(self.ui.top, editor)
+        self.assertTrue(editor.field.lines)
+        self.assertFalse(self.ui.press(Key.CENTER))
+        self.assertEqual(self.results, [])
+        self.press(Key.RIGHT, Key.DOWN, Key.CENTER)
+        self.assertEqual(self.results, [Direct("count", -2)])
+        self.assertIs(self.ui.top, self.parent)
+        with self.assertRaises(ValueError):
+            IntegerEditor("Count", minimum=4, maximum=1)
+
+    def test_ipv4_fixed_fields_invalid_octet_and_normalized_output(self):
         for size in HAT_SIZES.values():
             with self.subTest(size=size):
                 editor = IPv4Editor("Address", "255.0.1.2")
                 self.open(editor, size)
-                self.press(Button.UP, Button.CENTER)
-                self.assertIs(self.stack.top, editor)
-                self.assertEqual(self.parent.events, [])
-                self.press(Button.DOWN, Button.KEY2, Button.CENTER)
-                self.assertEqual(self.parent.events, [UIEvent("value.confirmed", "255.0.1.2")])
-                (image,), _ = self.device.display.call_args
-                self.assertEqual(image.size, size)
+                self.assertEqual(editor.field._cells(), ("255.000.001.002", 0))
+                self.press(Key.UP, Key.CENTER)
+                self.assertIs(self.ui.top, editor)
+                self.assertEqual(self.results, [])
+                self.press(Key.DOWN, Key.KEY1, Key.KEY2, Key.RIGHT, Key.RIGHT, Key.RIGHT)
+                self.assertEqual(editor.field._cells()[1], 4)
+                self.press(Key.CENTER)
+                self.assertEqual(self.results, [Direct("value.confirmed", "255.0.1.2")])
+                self.assertEqual(self.device.display.call_args.args[0].size, size)
 
-    def test_password_picker_never_draws_the_saved_draft(self):
-        editor = PasswordEditor("Password", "bb", alphabet="ab")
-        with patch("remote_debugger.ui.editors.text", wraps=text) as draw_text:
-            self.open(editor)
-            self.press(Button.UP, Button.KEY1, Button.CENTER)
-        labels = [args[3] for args, _ in draw_text.call_args_list]
-        self.assertIn("*", labels)
-        self.assertIn("1 Insert [a]", labels)
-        self.assertNotIn("b", labels)
-        event, = self.parent.events
-        self.assertEqual(event.value, "abb")
-        self.assertNotIn(event.value, repr(event))
+    def test_editor_shows_cursor_without_focus_outline(self):
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                editor = TextEditor("Name")
+                self.open(editor, size)
+                frame = self.device.display.call_args.args[0]
+                x, y, width, _ = editor.field.box
+                self.assertIsNone(frame.crop((x, y, x + width, y + 1)).getbbox())
+                cursor_x = editor.field.glyphs[0][0]
+                self.assertEqual(frame.getpixel((cursor_x, y + 2)), (255, 255, 255))
+
+    def test_long_invalid_draft_keeps_end_cursor_and_correction_with_pure_paint(self):
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                editor = IntegerEditor("Count", 10**39, maximum=12345678901234567890, max_length=40)
+                self.open(editor, size)
+                self.press(*([Key.RIGHT] * 40), Key.CENTER)
+                field = editor.field
+                self.assertGreater(field.first_visible, 0)
+                x, width, glyph, cursor = field.glyphs[-1]
+                self.assertEqual((glyph, cursor), ("", True))
+                self.assertLessEqual(x + width, field.box.x + field.box.width)
+                self.assertTrue(field.lines)
+                self.assertTrue(all(field.m.width(line) <= field.box.width for line in field.lines))
+                self.assertLessEqual(field.error_y + len(field.lines) * field.m.line, field.help_y)
+                state = vars(field).copy()
+                frames = [Image.new("RGB", size) for _ in range(2)]
+                for frame in frames:
+                    paint(editor, frame)
+                self.assertEqual(frames[0].tobytes(), frames[1].tobytes())
+                self.assertEqual(vars(field), state)
+                self.assertFalse(self.ui.press(Key.RIGHT))
+
+    def test_oversized_bound_has_a_short_corrective_message(self):
+        editor = IntegerEditor("Count", 1, minimum=10**160, max_length=170)
+        self.open(editor)
+        self.press(Key.CENTER)
+        self.assertEqual(editor.field.lines, ["Increase value"])
+
+    def test_password_preserved_on_cover_but_cleared_on_programmatic_pop(self):
+        editor = PasswordEditor("Password", "sample")
+        self.open(editor)
+        modal = Container()
+        self.ui.push(editor, modal)
+        self.ui.pop(modal)
+        self.assertEqual(editor.field._cells(), ("******", 0))
+        self.ui.pop(editor)
+        self.assertEqual(editor.field._draft, "")
+
+    def test_password_picker_never_draws_or_measures_the_saved_draft(self):
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                editor = PasswordEditor("Password", "bb", alphabet="ab")
+                m = metrics(size[0] >= 180)
+                with (patch("remote_debugger.ui.editors.text", wraps=text) as draw_text,
+                      patch.object(m, "width", wraps=m.width) as measure):
+                    self.open(editor, size)
+                    self.press(Key.UP, Key.KEY1)
+                    self.assertEqual(editor.field._cells(), ("***", 1))
+                    self.assertIsNone(editor.field._candidate)
+                    self.press(Key.CENTER)
+                labels = [args[4] for args, _ in draw_text.call_args_list]
+                self.assertIn("*", labels)
+                self.assertIn("1 Insert [a]", labels)
+                self.assertNotIn("b", labels)
+                self.assertNotIn("b", [args[0] for args, _ in measure.call_args_list])
+                event, = self.results
+                self.assertEqual(event.value, "abb")
+                self.assertNotIn(event.value, repr(event))
+                self.assertEqual(editor.field._draft, "")
+                editor = PasswordEditor("Password", "bb")
+                self.open(editor, size)
+                self.press(Key.UP, Key.KEY3)
+                self.assertEqual(editor.field._draft, "")
+                self.assertEqual(self.results, [])

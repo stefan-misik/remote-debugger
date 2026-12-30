@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -33,9 +32,12 @@ class Display(ABC):
 
 class Input(ABC):
     @abstractmethod
-    def presses(self) -> Iterator[Button]:
-        """Yield button presses in order, waiting for input until closing."""
-        ...
+    def poll(self, *, wait: bool) -> list[Button | None]:
+        """Read ready presses in order. Empty means idle/woken, None marks close."""
+
+    @abstractmethod
+    def wake(self) -> None:
+        """Interrupt a current or impending wait. Safe to call from a worker."""
 
 
 @dataclass(frozen=True)

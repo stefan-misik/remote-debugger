@@ -1,94 +1,93 @@
 """Show the remote debugger menu in the emulator or on a Pi LCD HAT."""
 
 import argparse
+from dataclasses import dataclass
 
 from .hardware import HATS, open_devices
 from .hardware.interfaces import Display, Input
+from .ui.controls import Button
 from .ui.icons import Icon
-from .ui.menu import MenuItem, MenuScreen
-from .ui.stack import ScreenStack
+from .ui.loop import UILoop
+from .ui.menu import MenuScreen
+from .ui.stack import UIManager
 
 
-def _item(label: str, icon: Icon) -> MenuItem:
-    return MenuItem(label, label, icon=icon)
+@dataclass(frozen=True)
+class Entry:
+    id: str
+    label: str
+    icon: Icon
+    entries: tuple["Entry", ...] = ()
+
+    def button(self) -> Button:
+        return Button(self.id, self.label, icon=self.icon,
+                      open_screen=self.screen if self.entries else None)
+
+    def screen(self) -> MenuScreen:
+        return MenuScreen(self.label, (entry.button() for entry in self.entries))
 
 
-def _section(label: str, icon: Icon, *items: MenuItem) -> MenuItem:
-    return MenuItem(label, label, open_screen=lambda: MenuScreen(label, items), icon=icon)
-
-
-_ROOT_ITEMS = (
-    _section(
-        "Status", Icon.STATUS,
-        _item("Network mode: --", Icon.WIFI),
-        _item("IP address: --", Icon.WEB),
-        _item("Probe: --", Icon.CHIP),
-        _item("Target: --", Icon.TARGET),
-        _item("GDB state: --", Icon.STATUS),
-    ),
-    _section(
-        "Debugger", Icon.CHIP,
-        _section(
-            "Select probe", Icon.CHIP,
-            _item("ST-Link", Icon.CHIP),
-            _item("CMSIS-DAP", Icon.CHIP),
-            _item("Detected probe", Icon.SEARCH),
-        ),
-        _item("Select MCU/target", Icon.TARGET),
-        _item("Start GDB server", Icon.PLAY),
-        _item("Stop GDB server", Icon.STOP),
-        _item("Connection details", Icon.INFO),
-    ),
-    _section(
-        "Network", Icon.WIFI,
-        _section(
-            "Wi-Fi", Icon.WIFI,
-            _item("Scan networks", Icon.SEARCH),
-            _item("Connect", Icon.LINK),
-            _item("Enter password", Icon.LOCK),
-            _item("Forget network", Icon.TRASH),
-        ),
-        _section(
-            "Access point", Icon.LINK,
-            _item("Set name", Icon.EDIT),
-            _item("Set password", Icon.LOCK),
-            _item("Start", Icon.PLAY),
-            _item("Stop", Icon.STOP),
-        ),
-        _item("Connection status", Icon.STATUS),
-    ),
-    _section(
-        "Flash from SD", Icon.FLASH,
-        _item("File (BIN/HEX)", Icon.FILE),
-        _item("Select target", Icon.TARGET),
-        _item("Address (BIN only)", Icon.EDIT),
-        _item("Confirm and flash", Icon.FLASH),
-        _item("Progress/errors", Icon.STATUS),
-    ),
-    _section(
-        "Web interface", Icon.WEB,
-        _item("Enable", Icon.PLAY),
-        _item("Disable", Icon.STOP),
-        _item("Access address", Icon.WEB),
-        _item("Status", Icon.STATUS),
-    ),
-    _section(
-        "Device", Icon.POWER,
-        _item("Diagnostics", Icon.SEARCH),
-        _item("Restart", Icon.RESTART),
-        _item("Shut down", Icon.POWER),
-    ),
-)
+_HOME = Entry("home", "Remote Debugger", Icon.STATUS, (
+    Entry("status", "Status", Icon.STATUS, (
+        Entry("mode", "Network mode: --", Icon.WIFI),
+        Entry("ip", "IP address: --", Icon.WEB),
+        Entry("probe", "Probe: --", Icon.CHIP),
+        Entry("target", "Target: --", Icon.TARGET),
+        Entry("gdb", "GDB state: --", Icon.STATUS),
+    )),
+    Entry("debugger", "Debugger", Icon.CHIP, (
+        Entry("probe", "Select probe", Icon.CHIP, (
+            Entry("st-link", "ST-Link", Icon.CHIP),
+            Entry("cmsis-dap", "CMSIS-DAP", Icon.CHIP),
+            Entry("detected", "Detected probe", Icon.SEARCH),
+        )),
+        Entry("target", "Select MCU/target", Icon.TARGET),
+        Entry("start", "Start GDB server", Icon.PLAY),
+        Entry("stop", "Stop GDB server", Icon.STOP),
+        Entry("details", "Connection details", Icon.INFO),
+    )),
+    Entry("network", "Network", Icon.WIFI, (
+        Entry("wifi", "Wi-Fi", Icon.WIFI, (
+            Entry("scan", "Scan networks", Icon.SEARCH),
+            Entry("connect", "Connect", Icon.LINK),
+            Entry("password", "Enter password", Icon.LOCK),
+            Entry("forget", "Forget network", Icon.TRASH),
+        )),
+        Entry("ap", "Access point", Icon.LINK, (
+            Entry("name", "Set name", Icon.EDIT),
+            Entry("password", "Set password", Icon.LOCK),
+            Entry("start", "Start", Icon.PLAY),
+            Entry("stop", "Stop", Icon.STOP),
+        )),
+        Entry("status", "Connection status", Icon.STATUS),
+    )),
+    Entry("flash", "Flash from SD", Icon.FLASH, (
+        Entry("file", "File (BIN/HEX)", Icon.FILE),
+        Entry("target", "Select target", Icon.TARGET),
+        Entry("address", "Address (BIN only)", Icon.EDIT),
+        Entry("confirm", "Confirm and flash", Icon.FLASH),
+        Entry("progress", "Progress/errors", Icon.STATUS),
+    )),
+    Entry("web", "Web interface", Icon.WEB, (
+        Entry("enable", "Enable", Icon.PLAY),
+        Entry("disable", "Disable", Icon.STOP),
+        Entry("address", "Access address", Icon.WEB),
+        Entry("status", "Status", Icon.STATUS),
+    )),
+    Entry("device", "Device", Icon.POWER, (
+        Entry("diagnostics", "Diagnostics", Icon.SEARCH),
+        Entry("restart", "Restart", Icon.RESTART),
+        Entry("shutdown", "Shut down", Icon.POWER),
+    )),
+))
 
 
 def root_screen() -> MenuScreen:
-    return MenuScreen("Remote Debugger", _ROOT_ITEMS)
+    return _HOME.screen()
 
 
 def run(display: Display, buttons: Input) -> None:
-    screens = ScreenStack(display, root_screen())
-    for button in buttons.presses():
-        screens.press(button)
+    UILoop(UIManager(display, root_screen()), buttons).run()
 
 
 def main(argv=None):

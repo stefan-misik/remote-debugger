@@ -58,6 +58,24 @@ once; holding a button does not repeat it.
 | Key 2 | A | 20 |
 | Key 3 | Z | 16 |
 
+## UI development
+
+The [UI framework](docs/10-ui-framework.md) separates screen navigation from
+containment. `UIManager` owns the stack and presents frames. Each `MenuScreen`
+owns a pinned `Title` and a `Button` per row. The menu keeps focus while the
+selection moves. Give each row a stable ID and either a fresh screen factory
+or an application `Action`; omit both for a placeholder.
+
+For a custom screen, implement `layout`, `paintTo` and `onEvent`. Request
+repaint with `invalidate()` or a new layout with `invalidateLayout()`. When
+opening an editor, pass the result recipient to `UIManager.push`. Confirmation
+delivers a `Direct` event after focus returns; cancellation sends no value.
+
+Workers use `UILoop.post`, not widget methods. Capture the widget's `attachment`
+on the UI thread before starting work. For superseding requests, use
+`UIManager.requestOperation` and include the returned `Operation` in progress
+and result events. Replies for a prior attachment or operation are discarded.
+
 ## Build the Python package
 
 With the same virtual environment active, run `bash scripts/package.sh build`.

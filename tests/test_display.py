@@ -10,15 +10,17 @@ from remote_debugger.hardware import HAT_SIZES, open_devices
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button, Display, Input
 from remote_debugger.hardware.pi import create_lcd
-from remote_debugger.ui.menu import MenuScreen
 
 
 class _Buttons(Input):
     def __init__(self, presses=()):
         self._presses = presses
 
-    def presses(self):
-        return iter(self._presses)
+    def poll(self, *, wait):
+        return [*self._presses, None]
+
+    def wake(self):
+        pass
 
 
 class DisplayTests(unittest.TestCase):
@@ -48,7 +50,7 @@ class DisplayTests(unittest.TestCase):
                 self.assertGreater(top, 0)
                 self.assertLess(right, width)
                 self.assertLess(bottom, height)
-                self.assertEqual(image.getpixel((4, 22)), (255, 255, 255))
+                self.assertIsNone(image.crop((1, 1, width - 1, 2)).getbbox())
 
     def test_luma_emulator_renders_and_exits(self):
         import pygame
@@ -57,21 +59,16 @@ class DisplayTests(unittest.TestCase):
             ("1.44", pygame.event.Event(pygame.QUIT)),
             ("1.3", pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)),
         )
-        render = MenuScreen.render
         for hat, exit_event in cases:
             with self.subTest(hat=hat), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
-                def render_and_exit(screen, display):
-                    render(screen, display)
+                with open_devices("emulator", hat) as devices:
+                    pygame.event.post(exit_event)
+                    run(devices.display, devices.input)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
                     black = pygame.mask.from_threshold(surface, (0, 0, 0), (1, 1, 1))
                     self.assertLess(black.count(), surface.get_width() * surface.get_height())
-                    pygame.event.post(exit_event)
-
-                with patch.object(MenuScreen, "render", autospec=True, side_effect=render_and_exit):
-                    with open_devices("emulator", hat) as devices:
-                        run(devices.display, devices.input)
                 self.assertFalse(pygame.display.get_init())
 
     def test_shared_loop_redraws_only_when_menu_changes(self):

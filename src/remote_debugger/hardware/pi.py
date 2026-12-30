@@ -5,7 +5,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import import_module
-from time import monotonic_ns, sleep
+from threading import Event
+from time import monotonic_ns
 
 from . import HAT_SIZES
 from .display import LumaDisplay
@@ -36,6 +37,7 @@ class _ButtonState:
 class _GpioButtons(Input):
     def __init__(self, gpio):
         self._gpio = gpio
+        self._wake = Event()
         self._states = {}
         for button, pin in BUTTON_PINS.items():
             pressed = gpio.input(pin) == gpio.LOW
@@ -57,10 +59,14 @@ class _GpioButtons(Input):
                     presses.append(button)
         return presses
 
-    def presses(self) -> Iterator[Button]:
-        while True:
-            yield from self.read()
-            sleep(POLL_INTERVAL)
+    def wake(self) -> None:
+        self._wake.set()
+
+    def poll(self, *, wait: bool) -> list[Button | None]:
+        if wait:
+            self._wake.wait(POLL_INTERVAL)
+        self._wake.clear()
+        return self.read()
 
 
 @contextmanager

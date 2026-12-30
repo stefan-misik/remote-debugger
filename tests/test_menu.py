@@ -4,26 +4,38 @@ from unittest.mock import Mock, patch
 from remote_debugger.app import root_screen
 from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
-from remote_debugger.hardware.interfaces import Button
-from remote_debugger.ui.drawing import HEADER, text
+from remote_debugger.hardware.interfaces import Button as Key
+from remote_debugger.ui.controls import Button, RowContainer, Title
+from remote_debugger.ui.events import Action, Direct
 from remote_debugger.ui.icons import Icon
-from remote_debugger.ui.menu import MenuItem, MenuScreen
-from remote_debugger.ui.stack import Destination, Emission, ScreenStack, UIEvent
+from remote_debugger.ui.menu import MenuScreen
+from remote_debugger.ui.stack import UIManager
+from remote_debugger.ui.widget import Container
 
 
 class MenuTests(unittest.TestCase):
-    def open_menu(self, menu, size=(128, 128), on_application_event=None):
-        device = Mock(size=size, mode="RGB")
-        stack = ScreenStack(LumaDisplay(device), menu, on_application_event)
-        return stack, device
+    def open_menu(self, menu, size=(128, 128)):
+        self.device = Mock(size=size, mode="RGB")
+        self.application = Mock()
+        self.ui = UIManager(LumaDisplay(self.device), menu, self.application)
+        return self.ui
 
-    def test_device_menu_sections_and_network_entries(self):
+    @property
+    def frame(self):
+        return self.device.display.call_args.args[0]
+
+    def test_device_menu_is_a_fresh_tree_of_widgets(self):
         root = root_screen()
-        self.assertEqual(root.title, "Remote Debugger")
+        self.assertIsInstance(root, RowContainer)
+        self.assertIsInstance(root.title, Title)
+        self.assertEqual(root.title.label, "Remote Debugger")
+        self.assertEqual(root.children, (root.title, *root.items))
         self.assertEqual([item.label for item in root.items], [
             "Status", "Debugger", "Network", "Flash from SD", "Web interface", "Device",
         ])
+        self.assertEqual(len({item.icon for item in root.items}), len(root.items))
         network = root.items[2].open_screen()
+        self.assertIsNot(network.items[0], root.items[2].open_screen().items[0])
         self.assertEqual([item.label for item in network.items], [
             "Wi-Fi", "Access point", "Connection status",
         ])
@@ -35,162 +47,160 @@ class MenuTests(unittest.TestCase):
             "Set name", "Set password", "Start", "Stop",
         ])
 
-    def test_device_menu_has_icons_for_every_item(self):
-        root = root_screen()
-        self.assertEqual(len({item.icon for item in root.items}), len(root.items))
-        pending = [root]
-        while pending:
-            for item in pending.pop().items:
-                with self.subTest(item=item.label):
-                    self.assertIsInstance(item.icon, Icon)
-                if item.open_screen is not None:
-                    pending.append(item.open_screen())
-
-    def test_icons_keep_contrast_and_label_spacing_while_scrolling(self):
-        long_label = "A long submenu label that must be truncated on either display size"
-        items = [
-            MenuItem("sub", long_label, open_screen=lambda: MenuScreen("Submenu", []), icon=Icon.WIFI),
-            MenuItem("plain", "No icon"),
-            *(MenuItem(str(i), f"Item {i}") for i in range(10)),
-            MenuItem("last", "Last item", icon=Icon.FLASH),
-        ]
-        for size in HAT_SIZES.values():
-            with self.subTest(size=size):
-                menu = MenuScreen("Mixed items", items)
-                with patch("remote_debugger.ui.menu.text", wraps=text) as draw_text:
-                    stack, device = self.open_menu(menu, size)
-                first, second = [call.args for call in draw_text.call_args_list[:2]]
-                self.assertEqual(first[3], long_label)
-                self.assertEqual(second[3], "No icon")
-                self.assertEqual(first[1], second[1])
-                self.assertLess(first[1] + first[4], size[0] - 14)
-
-                frame = device.display.call_args.args[0]
-                self.assertEqual(frame.getpixel((13, 25)), (86, 216, 239))
-                self.assertEqual(frame.getpixel((13, 27)), (23, 37, 53))
-                self.assertEqual(frame.getpixel((13, 42)), (0, 0, 0))
-                self.assertEqual(frame.getpixel((size[0] - 14, 30)), (0, 0, 0))
-                stack.press(Button.DOWN)
-                frame = device.display.call_args.args[0]
-                self.assertEqual(frame.getpixel((13, 25)), (86, 216, 239))
-                self.assertEqual(frame.getpixel((13, 27)), (23, 37, 53))
-                self.assertEqual(frame.getpixel((13, 42)), (255, 255, 255))
-                self.assertEqual(frame.getpixel((size[0] - 14, 30)), (255, 255, 255))
-
-                for _ in range(len(items) - 2):
-                    self.assertTrue(stack.press(Button.DOWN))
-                self.assertGreater(menu.first_visible, 0)
-                frame = device.display.call_args.args[0]
-                icon_top = HEADER + (menu.selected - menu.first_visible) * 17 + 3
-                self.assertEqual(frame.getpixel((13, icon_top)), (255, 198, 92))
-
-    def test_all_device_menu_entries_are_reachable_and_back_restores_state(self):
+    def test_all_sections_reachable_with_focus_selection_and_frame_restored(self):
         for size in HAT_SIZES.values():
             with self.subTest(size=size):
                 root = root_screen()
-                application = Mock()
-                stack, device = self.open_menu(root, size, application)
+                ui = self.open_menu(root, size)
 
                 def visit(menu):
                     for index, item in enumerate(menu.items):
+                        self.assertIsInstance(item, Button)
+                        self.assertIsInstance(item.icon, Icon)
+                        self.assertIs(item.parent, menu)
                         if index:
-                            self.assertTrue(stack.press(Button.DOWN))
+                            self.assertTrue(ui.press(Key.DOWN))
+                        self.assertIs(ui.focused, menu)
                         first = menu.first_visible
                         self.assertEqual(menu.selected, index)
                         self.assertIn(index, range(first, first + menu.visible_rows))
-                        frame = device.display.call_args.args[0].tobytes()
+                        frame = self.frame.tobytes()
                         if item.open_screen is not None:
-                            self.assertTrue(stack.press(Button.CENTER))
-                            self.assertEqual(stack.top.title, item.label)
-                            self.assertIs(stack.top.parent, menu)
-                            visit(stack.top)
-                            self.assertTrue(stack.press(Button.LEFT))
+                            self.assertTrue(ui.press(Key.CENTER))
+                            self.assertEqual(ui.top.title.label, item.label)
+                            self.assertIsNone(ui.top.parent)
+                            visit(ui.top)
+                            self.assertTrue(ui.press(Key.LEFT))
                         else:
-                            self.assertFalse(stack.press(Button.CENTER))
-                        self.assertIs(stack.top, menu)
+                            self.assertFalse(ui.press(Key.CENTER))
+                        self.assertIs(ui.top, menu)
                         self.assertEqual((menu.selected, menu.first_visible), (index, first))
-                        self.assertEqual(device.display.call_args.args[0].tobytes(), frame)
-                    self.assertFalse(stack.press(Button.DOWN))
+                        self.assertEqual(self.frame.tobytes(), frame)
+                    self.assertFalse(ui.press(Key.DOWN))
 
-                self.assertFalse(stack.press(Button.UP))
+                self.assertFalse(ui.press(Key.UP))
                 visit(root)
-                self.assertFalse(stack.press(Button.LEFT))
-                application.assert_not_called()
+                self.assertFalse(ui.press(Key.LEFT))
+                self.application.assert_not_called()
 
-    def test_scrollbar_only_appears_for_overflow_and_tracks_scroll_position(self):
-        gray = (128, 128, 128)
-        white = (255, 255, 255)
-        items = [MenuItem(str(i), f"Item {i}") for i in range(12)]
-        for size, rows in ((HAT_SIZES["1.44"], 5), (HAT_SIZES["1.3"], 11)):
-            for enabled, count in ((True, rows), (True, 12), (False, 12)):
+    def test_scrollbar_only_on_overflow_and_title_stays_fixed(self):
+        for size in HAT_SIZES.values():
+            for enabled, count in ((True, 2), (True, 15), (False, 15)):
                 with self.subTest(size=size, scrollbar=enabled, count=count):
-                    menu = MenuScreen("Items", items[:count], scrollbar=enabled)
-                    stack, device = self.open_menu(menu, size)
-                    x = size[0] - 7
-
-                    def track_column():
-                        image = device.display.call_args.args[0]
-                        return [image.getpixel((x, y)) for y in range(HEADER, size[1])]
-
-                    self.assertEqual(menu.visible_rows, rows)
-                    overflow = count > rows
-                    before = track_column()
-                    self.assertEqual(gray in before, enabled and overflow)
-                    for _ in range(count - 1):
-                        self.assertTrue(stack.press(Button.DOWN))
+                    rows = [Button(str(i), f"Item {i}") for i in range(count)]
+                    menu = MenuScreen("Items", rows, scrollbar=enabled)
+                    ui = self.open_menu(menu, size)
+                    title = self.frame.crop(menu.title.rect.box).tobytes()
+                    self.assertEqual(menu.show_bar, enabled and count > menu.visible_rows)
+                    x = size[0] - menu.margin - menu.m.pad
+                    y = menu.rows_y
+                    if menu.show_bar:
+                        self.assertEqual(self.frame.getpixel((x, y)), (255, 255, 255))
+                    with patch.object(menu, "layout", wraps=menu.layout) as layout:
+                        self.assertTrue(ui.press(Key.DOWN))
+                        layout.assert_not_called()
+                    for _ in range(count - 2):
+                        self.assertTrue(ui.press(Key.DOWN))
                     self.assertEqual(menu.first_visible, max(0, count - menu.visible_rows))
-                    after = track_column()
-                    self.assertEqual(gray in after, enabled and overflow)
-                    if enabled and overflow:
-                        self.assertGreater(after.index(white), before.index(white))
+                    self.assertEqual(self.frame.crop(menu.title.rect.box).tobytes(), title)
+                    if menu.show_bar:
+                        self.assertEqual(self.frame.getpixel((x, y)), (128, 128, 128))
+                        self.assertEqual(self.frame.getpixel((x, y + menu.viewport.height - 2)),
+                                         (255, 255, 255))
                     for _ in range(count - 1):
-                        self.assertTrue(stack.press(Button.UP))
+                        self.assertTrue(ui.press(Key.UP))
                     self.assertEqual(menu.first_visible, 0)
-                    self.assertEqual(track_column(), before)
 
-    def test_empty_menu_ignores_selection_buttons_but_can_go_back(self):
-        child = MenuScreen("Empty", [])
-        root = MenuScreen("Root", [MenuItem("empty", "Empty", open_screen=lambda: child)])
-        stack, device = self.open_menu(root)
-        with patch("remote_debugger.ui.menu.text", wraps=text) as draw_text:
-            self.assertTrue(stack.press(Button.CENTER))
-        self.assertIn("No items", [call.args[3] for call in draw_text.call_args_list])
-        device.display.reset_mock()
-        for button in (Button.UP, Button.DOWN, Button.CENTER):
-            self.assertFalse(stack.press(button))
-        device.display.assert_not_called()
-        self.assertTrue(stack.press(Button.LEFT))
-        self.assertIs(stack.top, root)
+    def test_icons_arrow_contrast_gutter_ellipsis_and_selected_detail(self):
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                label = "Identical prefix of a very long selection number "
+                first = Button("one", label + "1", icon=Icon.WIFI, open_screen=Container)
+                second = Button("two", label + "2", open_screen=Container)
+                menu = MenuScreen(label, [first, second])
+                ui = self.open_menu(menu, size)
+                self.assertEqual(first.label_x, second.label_x)
+                self.assertTrue(menu.title.caption.endswith("..."))
+                self.assertTrue(first.caption.endswith("..."))
+                self.assertEqual(first.caption, second.caption)
+                self.assertTrue(menu.detail[-1].endswith("1"))
+                x, y, width, height = first.rect
+                m = menu.m
+                tip, mid = x + width - 1 - m.pad, y + (height - 1) // 2
+                icon = (x + m.pad + 5 * m.scale, y + (height - m.icon) // 2)
+                for color in ((0, 0, 0), (255, 255, 255)):
+                    self.assertEqual(self.frame.getpixel(icon), (86, 216, 239))
+                    for dx, dy in ((0, 0), (-8, 0), (-4, -4), (-4, 4)):
+                        self.assertEqual(self.frame.getpixel((tip + dx * m.scale, mid + dy * m.scale)), color)
+                    ui.press(Key.DOWN)
+                self.assertTrue(menu.detail[-1].endswith("2"))
 
-    def test_menu_action_emits_once_without_navigation_or_redraw(self):
-        event = UIEvent("requested", "details")
-        action = MenuItem("details", "Details", emit=Emission(Destination.APPLICATION, event))
-        root = MenuScreen("Actions", [action])
-        application = Mock()
-        stack, device = self.open_menu(root, on_application_event=application)
-        self.assertFalse(stack.press(Button.CENTER))
-        application.assert_called_once_with(event)
-        device.display.assert_called_once()
-        self.assertIs(stack.top, root)
+    def test_empty_disabled_hidden_and_placeholder_rows(self):
+        empty = MenuScreen("Empty", [])
+        action = Action("run")
+        disabled = Button("off", "Off", action=action, enabled=False)
+        hidden = Button("hidden", "Hidden", action=action, visible=False)
+        placeholder = Button("none", "No action")
+        menu = MenuScreen("Root", [Button("empty", "Empty", open_screen=lambda: empty),
+                                   disabled, hidden, placeholder])
+        ui = self.open_menu(menu)
+        self.assertTrue(ui.press(Key.CENTER))
+        self.assertIsNone(empty.selected)
+        for key in (Key.UP, Key.DOWN, Key.CENTER):
+            self.assertFalse(ui.press(key))
+        self.assertTrue(ui.press(Key.LEFT))
+        self.assertTrue(ui.press(Key.DOWN))
+        self.assertTrue(placeholder.selected)
+        self.assertFalse(ui.press(Key.CENTER))
+        ui.sendTo(disabled, Direct("activate"))
+        ui.sendTo(hidden, Direct("activate"))
+        self.application.assert_not_called()
+        hidden.visible = True
+        self.assertTrue(placeholder.selected)
+        placeholder.enabled = False
+        self.assertTrue(menu.items[0].selected)
 
-    def test_submenu_arrow_has_a_shaft_and_head_in_both_selection_states(self):
-        submenu = MenuItem("child", "Child", open_screen=lambda: MenuScreen("Child", []))
-        root = MenuScreen("Root", [submenu, MenuItem("leaf", "Leaf")])
-        stack, device = self.open_menu(root)
+    def test_action_is_a_separate_direct_activation_without_redraw(self):
+        event = Action("requested", "details")
+        item = Button("details", "Details", action=event)
+        root = MenuScreen("Actions", [item])
+        ui = self.open_menu(root)
+        with patch.object(item, "onEvent", wraps=item.onEvent) as received:
+            self.assertFalse(ui.press(Key.CENTER))
+        received.assert_called_once_with(Direct("activate"))
+        self.application.assert_called_once_with(event)
+        self.device.display.assert_called_once()
+        self.assertIs(ui.top, root)
 
-        def arrow_pixels():
-            image = device.display.call_args.args[0]
-            return [image.getpixel(point) for point in ((112, 30), (116, 26), (120, 30), (116, 34))]
+    def test_hidden_subtree_gets_updates_without_frames_or_activation(self):
+        row = Button("status", "Old", action=Action("run"))
+        menu = MenuScreen("Status", [row])
+        ui = self.open_menu(Container([menu]))
+        menu.visible = False
+        self.assertIsNone(self.frame.getbbox())
+        self.assertFalse(ui.sendTo(row, Direct("label", "New")))
+        ui.sendTo(row, Direct("activate"))
+        self.application.assert_not_called()
+        menu.visible = True
+        self.assertEqual(row.caption, "New")
+        self.assertEqual(self.device.display.call_count, 3)
 
-        self.assertEqual(arrow_pixels(), [(0, 0, 0)] * 4)
-        stack.press(Button.DOWN)
-        self.assertEqual(arrow_pixels(), [(255, 255, 255)] * 4)
-        image = device.display.call_args.args[0]
-        self.assertEqual(image.getpixel((120, 47)), (255, 255, 255))
+    def test_selection_remains_filled_when_focus_moves(self):
+        menu = MenuScreen("Items", [Button("id", "item")])
+        other = Container(focusable=True)
+        ui = self.open_menu(Container([menu, other]))
+        self.assertIs(ui.focused, menu)
+        before = self.frame.tobytes()
+        ui.requestFocus(menu, other)
+        self.assertIs(ui.focused, other)
+        self.assertEqual(self.frame.tobytes(), before)
+        self.assertEqual(self.frame.getpixel((menu.margin, menu.rows_y)), (255, 255, 255))
 
-    def test_item_ids_must_be_unique_and_actions_cannot_also_open_screens(self):
+    def test_unique_ids_and_mutually_exclusive_actions(self):
         with self.assertRaises(ValueError):
-            MenuScreen("Items", [MenuItem("item", "First"), MenuItem("item", "Second")])
+            MenuScreen("Items", [Button("item", "First"), Button("item", "Second")])
         with self.assertRaises(ValueError):
-            MenuItem("both", "Both", open_screen=lambda: MenuScreen("Child", []),
-                     emit=Emission(Destination.APPLICATION, UIEvent("action")))
+            Button("both", "Both", open_screen=Container, action=Action("action"))
+        root = self.open_menu(root_screen()).top
+        with self.assertRaises(ValueError):
+            root.add(Button(root.items[0].id, "Duplicate"))

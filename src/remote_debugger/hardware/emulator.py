@@ -11,6 +11,7 @@ from .interfaces import Button, Devices, Input
 class _Keyboard(Input):
     def __init__(self, pygame):
         self._pygame = pygame
+        self._wake_event = pygame.event.custom_type()
         self._keys = {
             pygame.K_UP: Button.UP,
             pygame.K_DOWN: Button.DOWN,
@@ -22,17 +23,21 @@ class _Keyboard(Input):
             pygame.K_z: Button.KEY3,
         }
 
-    def presses(self) -> Iterator[Button]:
+    def wake(self) -> None:
+        self._pygame.event.post(self._pygame.event.Event(self._wake_event))
+
+    def poll(self, *, wait: bool) -> list[Button | None]:
         pygame = self._pygame
-        while True:
-            event = pygame.event.wait(100)
-            if event.type == pygame.QUIT:
-                return
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    return
-                if event.key in self._keys:
-                    yield self._keys[event.key]
+        events = [pygame.event.wait(100)] if wait else []
+        events.extend(pygame.event.get())
+        presses = []
+        for event in events:
+            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+                presses.append(None)
+                break
+            if event.type == pygame.KEYDOWN and event.key in self._keys:
+                presses.append(self._keys[event.key])
+        return presses
 
 
 @contextmanager
@@ -40,9 +45,14 @@ def open_emulator(hat: str) -> Iterator[Devices]:
     import pygame
     from luma.emulator.device import pygame as emulator_display
 
+    class Window(emulator_display):
+        def _abort(self):
+            # Let the input loop process Escape/QUIT in order, not during display().
+            return False
+
     width, height = HAT_SIZES[hat]
     try:
-        device = emulator_display(width=width, height=height)
+        device = Window(width=width, height=height)
         pygame.display.set_caption(f"Remote Debugger — {hat}-inch HAT")
         yield Devices(LumaDisplay(device), _Keyboard(pygame))
     finally:

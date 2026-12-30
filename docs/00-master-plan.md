@@ -88,10 +88,13 @@ Need to have following hardware
 
 ## User Interface
 
-The device UI uses a stack of screens. Only the top screen renders and handles
-button input. Screens send explicit events to their parent or the application,
-keeping device operations separate from UI logic. See the
-[UI Framework](10-ui-framework.md) for navigation, menus, and value editors.
+The LCD framework is the View in MVC. It manages a stack of widget trees for
+presentation and local interaction. Only the top screen renders and receives
+button input. The application/controller owns the model and device operations,
+supplies data to widgets through the UI loop, and handles application actions.
+Widgets can return values to an explicit recipient; a widget's parent is its
+container, not the previous screen. See the [UI Framework](10-ui-framework.md)
+for navigation, menus, and value editors.
 
  * Display layouts and supported resolutions: TBD
  * Button controls and navigation: TBD

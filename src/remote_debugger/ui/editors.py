@@ -1,59 +1,50 @@
-"""Reusable on-device editors. Only confirmation emits a value."""
-
-from __future__ import annotations
+"""Draft-only editing. A field consumes editing keys; its root confirms or cancels."""
 
 from ipaddress import IPv4Address
 from string import ascii_letters, digits, punctuation
 
-from ..hardware.interfaces import Button, Display
-from .drawing import HEADER, header, text
-from .stack import Destination, Emission, Response, Screen, UIEvent
-
+from ..hardware.interfaces import Button as Key
+from .controls import Title
+from .drawing import metrics, text
+from .events import ButtonPress, Direct
+from .widget import Container, Rect, Widget
 
 PRINTABLE = " " + ascii_letters + digits + punctuation
 
 
-class _Editor(Screen):
-    def __init__(self, title: str, draft: str, alphabet: str, max_length: int, *,
-                 event_name: str = "value.confirmed", destination: Destination = Destination.PARENT):
+class TextField(Widget):
+    def __init__(self, draft: str, alphabet: str, max_length: int):
+        super().__init__(focusable=True)
         if not alphabet or len(set(alphabet)) != len(alphabet) or not alphabet.isprintable():
             raise ValueError("Choose a nonempty alphabet of distinct printable characters")
         if max_length < 1 or len(draft) > max_length or any(c not in alphabet for c in draft):
             raise ValueError("Invalid initial value or length limit")
-        self.title = title
         self._draft = draft
         self._alphabet = alphabet
         self._max_length = max_length
-        self._event_name = event_name
-        self._destination = destination
         self._cursor = 0
-        self._error = ""
-
-    def _value(self) -> str | int:
-        return self._draft
+        self.error = ""
+        self.short_error = ""
 
     def _cursor_limit(self) -> int:
-        return min(len(self._draft), self._max_length - 1)
+        return len(self._draft)
 
-    def _replace(self, character: str) -> None:
+    def _edit(self, key: Key) -> None:
         i = self._cursor
-        self._draft = self._draft[:i] + character + self._draft[i + 1:]
-
-    def _edit(self, button: Button) -> None:
-        i = self._cursor
-        if button in (Button.LEFT, Button.RIGHT):
-            step = 1 if button == Button.RIGHT else -1
+        if key in (Key.LEFT, Key.RIGHT):
+            step = 1 if key == Key.RIGHT else -1
             self._cursor = min(max(i + step, 0), self._cursor_limit())
-        elif button in (Button.UP, Button.DOWN):
-            step = 1 if button == Button.UP else -1
+        elif key in (Key.UP, Key.DOWN) and i < self._max_length:
+            step = 1 if key == Key.UP else -1
             if i < len(self._draft):
                 index = self._alphabet.index(self._draft[i]) + step
             else:
                 index = 0 if step == 1 else -1
-            self._replace(self._alphabet[index % len(self._alphabet)])
-        elif button == Button.KEY1 and len(self._draft) < self._max_length:
+            char = self._alphabet[index % len(self._alphabet)]
+            self._draft = self._draft[:i] + char + self._draft[i + 1:]
+        elif key == Key.KEY1 and len(self._draft) < self._max_length:
             self._draft = self._draft[:i] + self._alphabet[0] + self._draft[i:]
-        elif button == Button.KEY2 and self._draft:
+        elif key == Key.KEY2 and self._draft:
             i = min(i, len(self._draft) - 1)
             self._draft = self._draft[:i] + self._draft[i + 1:]
             self._cursor = min(i, self._cursor_limit())
@@ -64,129 +55,98 @@ class _Editor(Screen):
     def _hint(self) -> str:
         return "1 Insert  2 Delete"
 
-    def on_button(self, button: Button) -> Response:
-        if button == Button.KEY3:
-            self._clear()
-            return Response(pop=True)
-        if button == Button.CENTER:
-            try:
-                value = self._value()
-            except ValueError as error:
-                message = str(error)
-                changed = message != self._error
-                self._error = message
-                return Response(changed=changed)
-            self._clear()
-            return Response(pop=True, emit=Emission(self._destination, UIEvent(self._event_name, value)))
-        before = (self._cells(), self._hint())
-        draft = self._draft
-        self._edit(button)
-        changed = before != (self._cells(), self._hint())
-        if (changed or draft != self._draft) and self._error:
-            self._error = ""
-            changed = True
-        return Response(changed=changed)
+    def onEvent(self, event) -> bool:
+        if not isinstance(event, ButtonPress) or event.key in (Key.CENTER, Key.KEY3):
+            return False
+        before = self._cells(), self._hint()
+        self._edit(event.key)
+        if before != (self._cells(), self._hint()):
+            self.error = ""
+            self.invalidateLayout()
+        return True
 
-    def _clear(self) -> None:
-        """Allow an editor to drop sensitive state on close."""
-
-    def render(self, display: Display) -> None:
-        from luma.core.render import canvas
-
-        device = display.device
-        width, height = device.size
+    def layout(self, rect: Rect) -> None:
+        super().layout(rect)
+        self.m = m = metrics(rect.width >= 180)
         cells, cursor = self._cells()
-        with canvas(device) as draw:
-            header(draw, width, self.title)
-            cell_width = max(8, int(draw.textlength("W") + 2))
-            slots = max(1, (width - 10) // cell_width)
-            extent = max(len(cells), cursor + 1)
-            first = min(max(0, cursor - slots + 1), max(0, extent - slots))
-            for index in range(first, min(first + slots, extent)):
-                x = 5 + (index - first) * cell_width
-                active = index == cursor
-                if active:
-                    draw.rectangle((x, HEADER + 4, x + cell_width - 1, HEADER + 20), fill="white")
-                char = cells[index:index + 1]
-                text(draw, x + 1, HEADER + 8, char, cell_width - 1, "black" if active else "white")
-            text(draw, 5, HEADER + 27, self._error, width - 10)
-            text(draw, 5, height - 31, self._hint(), width - 10)
-            text(draw, 5, height - 15, "OK Done  3 Back", width - 10)
+        self.box = Rect(rect.x + m.pad, rect.y + m.pad, rect.width - 2 * m.pad,
+                        m.height + 2 * m.pad + 2)
+        width = self.box.width - 2 * m.pad
+        # Measure the displayed glyphs only, including a blank insertion cell.
+        widths = [max(4, m.width(char) + 2) for char in cells + " "]
+        self.first_visible = 0
+        extent = sum(widths[:cursor + 1])
+        while extent > width and self.first_visible < cursor:
+            extent -= widths[self.first_visible]
+            self.first_visible += 1
+        self.glyphs = []
+        x = self.box.x + m.pad
+        for i in range(self.first_visible, len(widths)):
+            if x + widths[i] > self.box.x + self.box.width - m.pad:
+                break
+            self.glyphs.append((x, widths[i], cells[i:i + 1], i == cursor))
+            x += widths[i]
+        self.hint = m.fit(self._hint(), self.box.width)
+        self.help_y = rect.y + rect.height - m.pad - 2 * m.line
+        self.error_y = self.box.y + self.box.height + m.pad
+        self.lines = m.wrap(self.error, self.box.width)
+        if self.error_y + len(self.lines) * m.line > self.help_y:
+            self.lines = m.wrap(self.short_error, self.box.width)
+
+    def paintTo(self, canvas, rect: Rect) -> None:
+        m = self.m
+        x, y, _, height = self.box
+        for left, w, char, cursor in self.glyphs:
+            if cursor:
+                canvas.rectangle((left, y + 2, left + w - 1, y + height - 3), fill="white")
+            text(canvas, m, left + 1, y + m.pad + 1, char, "black" if cursor else "white")
+        for i, line in enumerate(self.lines):
+            text(canvas, m, x, self.error_y + i * m.line, line, "#ff998f")
+        text(canvas, m, x, self.help_y, self.hint)
+        text(canvas, m, x, self.help_y + m.line, "OK Done  3 Back")
 
 
-class TextEditor(_Editor):
-    def __init__(self, title: str, initial: str = "", *, alphabet: str = PRINTABLE,
-                 max_length: int = 64, event_name: str = "value.confirmed",
-                 destination: Destination = Destination.PARENT):
-        super().__init__(title, initial, alphabet, max_length,
-                         event_name=event_name, destination=destination)
+class _IPv4Field(TextField):
+    def _cursor_limit(self) -> int:
+        return 11
 
-
-class IntegerEditor(_Editor):
-    def __init__(self, title: str, initial: int | None = None, *, minimum: int | None = None,
-                 maximum: int | None = None, max_length: int = 20,
-                 event_name: str = "value.confirmed", destination: Destination = Destination.PARENT):
-        if minimum is not None and maximum is not None and minimum > maximum:
-            raise ValueError("Minimum cannot exceed maximum")
-        self._minimum, self._maximum = minimum, maximum
-        super().__init__(title, "" if initial is None else str(initial), digits + "-", max_length,
-                         event_name=event_name, destination=destination)
-
-    def _value(self) -> int:
-        if not self._draft.removeprefix("-").isdigit():
-            raise ValueError("Enter a whole number")
-        value = int(self._draft)
-        if self._minimum is not None and value < self._minimum:
-            raise ValueError(f"Minimum: {self._minimum}")
-        if self._maximum is not None and value > self._maximum:
-            raise ValueError(f"Maximum: {self._maximum}")
-        return value
-
-
-class IPv4Editor(_Editor):
-    def __init__(self, title: str, initial: str = "0.0.0.0", *,
-                 event_name: str = "value.confirmed", destination: Destination = Destination.PARENT):
-        address = IPv4Address(initial)
-        super().__init__(title, "".join(f"{byte:03d}" for byte in address.packed), digits, 12,
-                         event_name=event_name, destination=destination)
-
-    def _edit(self, button: Button) -> None:
-        if button not in (Button.KEY1, Button.KEY2):
-            super()._edit(button)
+    def _edit(self, key: Key) -> None:
+        if key not in (Key.KEY1, Key.KEY2):
+            super()._edit(key)
 
     def _cells(self) -> tuple[str, int]:
-        return ".".join(self._draft[i:i + 3] for i in range(0, 12, 3)), self._cursor + self._cursor // 3
-
-    def _value(self) -> str:
-        octets = [int(self._draft[i:i + 3]) for i in range(0, 12, 3)]
-        if any(octet > 255 for octet in octets):
-            raise ValueError("Octet must be 0-255")
-        return ".".join(map(str, octets))
+        cells = ".".join(self._draft[i:i + 3] for i in range(0, 12, 3))
+        return cells, self._cursor + self._cursor // 3
 
     def _hint(self) -> str:
         return "Arrows edit digits"
 
 
-class PasswordEditor(TextEditor):
-    """Pick a new character without revealing any character from the draft."""
-
+class _PasswordField(TextField):
     _candidate: int | None = None
 
-    def _edit(self, button: Button) -> None:
-        if button in (Button.UP, Button.DOWN):
-            step = 1 if button == Button.UP else -1
+    def _detach(self) -> None:
+        super()._detach()
+        self._draft = ""
+        self._cursor = 0
+        self._candidate = None
+        self.hint = self._hint()
+
+    def _edit(self, key: Key) -> None:
+        if key in (Key.UP, Key.DOWN):
+            step = 1 if key == Key.UP else -1
             if self._candidate is None:
                 self._candidate = 0 if step == 1 else len(self._alphabet) - 1
             else:
                 self._candidate = (self._candidate + step) % len(self._alphabet)
             return
-        if button == Button.KEY1:
+        if key == Key.KEY1:
             if self._candidate is not None and len(self._draft) < self._max_length:
                 i = self._cursor
                 self._draft = self._draft[:i] + self._alphabet[self._candidate] + self._draft[i:]
-                self._cursor = min(i + 1, self._cursor_limit())
+                self._cursor += 1
         else:
-            super()._edit(button)
+            super()._edit(key)
         self._candidate = None
 
     def _cells(self) -> tuple[str, int]:
@@ -200,7 +160,92 @@ class PasswordEditor(TextEditor):
         char = self._alphabet[self._candidate]
         return f"1 Insert [{char}]" if char != " " else "1 Insert [space]"
 
-    def _clear(self) -> None:
-        self._draft = ""
-        self._cursor = 0
-        self._candidate = None
+
+class _Editor(Container):
+    def __init__(self, title: str, field: TextField, event_name: str):
+        self.title = Title(title)
+        self.field = field
+        self._event_name = event_name
+        super().__init__([self.title, field])
+
+    def layout(self, rect: Rect) -> None:
+        Widget.layout(self, rect)
+        x, y, width, height = rect
+        header = metrics(width >= 180).header if self.title.visible else 0
+        if self.title.visible:
+            self.title.layout(Rect(x, y, width, header))
+        if self.field.visible:
+            self.field.layout(Rect(x, y + header, width, height - header))
+
+    def _value(self) -> str | int:
+        return self.field._draft
+
+    def onEvent(self, event) -> bool:
+        if not isinstance(event, ButtonPress):
+            return False
+        result = None
+        if event.key == Key.CENTER:
+            try:
+                result = Direct(self._event_name, self._value())
+            except _InvalidInput as error:
+                if self.field.error != str(error):
+                    self.field.error = str(error)
+                    self.field.short_error = error.short
+                    self.field.invalidateLayout()
+                return True
+        elif event.key != Key.KEY3:
+            return False
+        self.ui.pop(self, result)
+        return True
+
+
+class _InvalidInput(ValueError):
+    def __init__(self, message: str, short: str):
+        super().__init__(message)
+        self.short = short
+
+
+class TextEditor(_Editor):
+    field_type = TextField
+
+    def __init__(self, title: str, initial: str = "", *, alphabet: str = PRINTABLE,
+                 max_length: int = 64, event_name: str = "value.confirmed"):
+        super().__init__(title, self.field_type(initial, alphabet, max_length), event_name)
+
+
+class IntegerEditor(_Editor):
+    def __init__(self, title: str, initial: int | None = None, *, minimum: int | None = None,
+                 maximum: int | None = None, max_length: int = 20,
+                 event_name: str = "value.confirmed"):
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError("Minimum cannot exceed maximum")
+        self._minimum, self._maximum = minimum, maximum
+        draft = "" if initial is None else str(initial)
+        super().__init__(title, TextField(draft, digits + "-", max_length), event_name)
+
+    def _value(self) -> int:
+        draft = self.field._draft
+        if not draft.removeprefix("-").isdigit():
+            raise _InvalidInput("Enter a whole number", "Use an integer")
+        value = int(draft)
+        if self._minimum is not None and value < self._minimum:
+            raise _InvalidInput(f"Minimum: {self._minimum}", "Increase value")
+        if self._maximum is not None and value > self._maximum:
+            raise _InvalidInput(f"Maximum: {self._maximum}", "Reduce value")
+        return value
+
+
+class IPv4Editor(_Editor):
+    def __init__(self, title: str, initial: str = "0.0.0.0", *, event_name: str = "value.confirmed"):
+        draft = "".join(f"{byte:03d}" for byte in IPv4Address(initial).packed)
+        super().__init__(title, _IPv4Field(draft, digits, 12), event_name)
+
+    def _value(self) -> str:
+        octets = [int(self.field._draft[i:i + 3]) for i in range(0, 12, 3)]
+        if any(octet > 255 for octet in octets):
+            raise _InvalidInput("Octet must be 0-255", "Use 0-255")
+        return ".".join(map(str, octets))
+
+
+class PasswordEditor(TextEditor):
+    field_type = _PasswordField
