@@ -35,6 +35,9 @@ packages first so Luma can load its PNG assets and initialize fonts.
 Run the local tests with `python -m unittest discover -s tests -v`. The
 emulator tests use SDL's dummy display, and the Pi tests mock LCD, SPI, and GPIO.
 
+Run `python scripts/update_screenshot.py` from the project directory with the
+emulator environment active to refresh the screenshot without opening a window.
+
 ## Button controls
 
 Use **Up/Down** to move the highlight, **Center** to open a submenu, and
