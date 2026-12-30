@@ -117,6 +117,9 @@ class DisplayTests(unittest.TestCase):
                         run_app.assert_called_once()
                         self.assertEqual(run_app.call_args.args, (devices.display, devices.input))
                         self.assertEqual(run_app.call_args.kwargs["ui_scale"], scale)
+                        reader = run_app.call_args.kwargs["read_address"]
+                        self.assertEqual(getattr(reader, "keywords", {}).get("preferred_interface"),
+                                         "wlan0" if expected[0] == "pi" else None)
                         context.__exit__.assert_called_once_with(None, None, None)
 
     def test_cli_rejects_invalid_scale_before_opening_devices(self):

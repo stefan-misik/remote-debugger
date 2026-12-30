@@ -3,7 +3,7 @@ import signal
 import unittest
 from unittest.mock import Mock, call, patch
 
-from remote_debugger.app import run
+from remote_debugger.app import root_screen, run
 from remote_debugger.hardware import open_devices
 from remote_debugger.hardware.interfaces import Button
 from remote_debugger.hardware.pi import gpio_buttons
@@ -109,7 +109,7 @@ class GpioButtonTests(unittest.TestCase):
             run(devices.display, devices.input)
 
         self.assertEqual([args[0].title.label for args, _ in render.call_args_list], [
-            "Remote Debugger", "Status",
+            "Remote Debugger", root_screen().items[0].label,
         ])
         self.assertEqual(lcd.display.call_count, 2)
         self.gpio.cleanup.assert_called_once_with(list(self.PINS))
@@ -153,4 +153,4 @@ class ButtonFeedbackTests(unittest.TestCase):
                 self.assertEqual(seen, [Button.UP, Button.DOWN, Button.CENTER, Button.LEFT,
                                         Button.RIGHT, Button.KEY1, Button.KEY2, Button.KEY3])
                 self.assertEqual(views, [("Remote Debugger", 0), ("Remote Debugger", 1),
-                                         ("Debugger", 0), ("Remote Debugger", 1)])
+                                         (root_screen().items[1].label, 0), ("Remote Debugger", 1)])

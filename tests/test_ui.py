@@ -12,6 +12,7 @@ from remote_debugger.ui.editors import IPv4Editor, IntegerEditor, PasswordEditor
 from remote_debugger.ui.events import Action, Direct, FocusGained
 from remote_debugger.ui.menu import MenuScreen
 from remote_debugger.ui.stack import UIManager, paint
+from remote_debugger.ui.status import StatusStrip, draw_glyph
 from remote_debugger.ui.widget import Container
 
 
@@ -71,12 +72,15 @@ class EditorTests(unittest.TestCase):
                 device = Mock(size=HAT_SIZES[hat], mode="RGB")
                 editor = TextEditor("Name", "a")
                 row = Button("name", "Edit name", open_screen=lambda: editor)
-                menu = MenuScreen("Settings", [row])
+                menu = MenuScreen("Settings", [row], header=StatusStrip())
                 expected = metrics(scale == 2)
-                ui = UIManager(LumaDisplay(device), menu, ui_scale=scale)
+                with patch("remote_debugger.ui.status.draw_glyph", wraps=draw_glyph) as glyph:
+                    ui = UIManager(LumaDisplay(device), menu, ui_scale=scale)
                 self.assertIs(menu.m, expected)
                 self.assertIs(menu.title.m, expected)
                 self.assertIs(row.m, expected)
+                self.assertEqual(menu.header.rect.height, max(expected.line, expected.icon) + 2)
+                self.assertEqual([call.args[4] for call in glyph.call_args_list], [scale, scale])
                 ui.press(Key.CENTER)
                 self.assertIs(ui.top, editor)
                 self.assertIs(editor.title.m, expected)

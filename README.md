@@ -4,12 +4,14 @@ Remote debugger for ARM micro-controllers (primarily STM32) that runs on
 Raspberry PI Zero W with attached USB probe and Waveshare 1.44 or 1.3 display hat.
 
 The current app shows the planned menu structure. You can browse submenus,
-but selecting an action does nothing. Status values are placeholders; there
-are no networking, debugger, flashing, web, or device-management actions yet.
+but selecting an action does nothing. The home status strip shows the local
+IPv4 address (using Linux's `ip` command from iproute2), or **No IP** if none
+is available. Its GDB icon shows **unknown** until server status is wired up.
+There are no networking, debugger, flashing, web, or device-management actions yet.
 
-![Main menu on the emulated 1.44-inch LCD](docs/images/lcd-1.44-menu.png)
+![Main menu with the status strip and title on the emulated 1.44-inch LCD](docs/images/lcd-1.44-menu.png)
 
-*1.44-inch LCD emulator (128×128, shown at 2× scale).*
+*1.44-inch LCD emulator (128×128, shown at 2× scale) with an example IPv4 address.*
 
 ## Desktop emulator
 

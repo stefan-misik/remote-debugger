@@ -1,3 +1,4 @@
+from ipaddress import IPv4Address
 import unittest
 from unittest.mock import Mock, patch
 
@@ -9,10 +10,11 @@ from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button as Key
 from remote_debugger.ui.controls import Button, RowContainer, Title
 from remote_debugger.ui.drawing import text, text_mask, viewport_text
-from remote_debugger.ui.events import Action, Direct
+from remote_debugger.ui.events import Action, Direct, Notification
 from remote_debugger.ui.icons import Icon
 from remote_debugger.ui.menu import MenuScreen
 from remote_debugger.ui.stack import UIManager
+from remote_debugger.ui.status import GDBState, STATUS_CHANGED, StatusSnapshot, StatusStrip
 from remote_debugger.ui.widget import Container
 
 
@@ -32,13 +34,15 @@ class MenuTests(unittest.TestCase):
         self.assertIsInstance(root, RowContainer)
         self.assertIsInstance(root.title, Title)
         self.assertEqual(root.title.label, "Remote Debugger")
-        self.assertEqual(root.children, (root.title, *root.items))
-        self.assertEqual([item.label for item in root.items], [
+        self.assertEqual(root.children, (root.header, root.title, *root.items))
+        start = next(i for i, item in enumerate(root.items) if item.id == "status")
+        sections = root.items[start:]
+        self.assertEqual([item.label for item in sections], [
             "Status", "Debugger", "Network", "Flash from SD", "Web interface", "Device",
         ])
-        self.assertEqual(len({item.icon for item in root.items}), len(root.items))
-        network = root.items[2].open_screen()
-        self.assertIsNot(network.items[0], root.items[2].open_screen().items[0])
+        self.assertEqual(len({item.icon for item in sections}), len(sections))
+        network = sections[2].open_screen()
+        self.assertIsNot(network.items[0], sections[2].open_screen().items[0])
         self.assertEqual([item.label for item in network.items], [
             "Wi-Fi", "Access point", "Connection status",
         ])
@@ -49,6 +53,49 @@ class MenuTests(unittest.TestCase):
         self.assertEqual([item.label for item in access_point.open_screen().items], [
             "Set name", "Set password", "Start", "Stop",
         ])
+
+    def test_home_strip_fits_longest_ipv4_and_stays_pinned(self):
+        address = "255.255.255.255"
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                root = root_screen(StatusSnapshot(address=IPv4Address(address)))
+                ui = self.open_menu(root, size)
+                self.assertIs(ui.focused, root)
+                self.assertIsInstance(root.header, StatusStrip)
+                self.assertFalse(root.header.focusable)
+                strip = root.header.rect
+                title = root.title.rect
+                self.assertEqual(strip.y, 0)
+                self.assertEqual(root.m.fit(address, size[0] - 4 * root.m.pad - 2 * root.m.icon), address)
+                self.assertEqual(title.y, strip.y + strip.height)
+                self.assertEqual(title.height, root.m.header)
+                self.assertEqual(root.rows_y, title.y + title.height)
+                pinned_bounds = (0, 0, size[0], root.rows_y)
+                pinned = self.frame.crop(pinned_bounds).tobytes()
+                for _ in root.items[1:]:
+                    ui.press(Key.DOWN)
+                self.assertGreater(root.first_visible, 0)
+                self.assertEqual(self.frame.crop(pinned_bounds).tobytes(), pinned)
+
+    def test_status_changes_repaint_without_layout_and_reach_covered_home(self):
+        root = root_screen()
+        ui = self.open_menu(root)
+        address = IPv4Address("192.168.4.1")
+        initial = self.frame.crop(root.header.rect.box).tobytes()
+        event = Notification(STATUS_CHANGED, StatusSnapshot(GDBState.LISTENING, address))
+        with patch.object(root, "layout", wraps=root.layout) as layout:
+            self.assertTrue(ui.broadcastEvent(event))
+            self.assertNotEqual(self.frame.crop(root.header.rect.box).tobytes(), initial)
+            self.assertFalse(ui.broadcastEvent(event))
+            layout.assert_not_called()
+        ui.press(Key.CENTER)
+        self.assertIsNone(ui.top.header)
+        frames = self.device.display.call_count
+        offline = StatusSnapshot(GDBState.ERROR)
+        ui.broadcastEvent(Notification(STATUS_CHANGED, offline))
+        self.assertEqual(self.device.display.call_count, frames)
+        self.assertTrue(ui.press(Key.LEFT))
+        self.assertEqual(root.header.snapshot, offline)
 
     def test_all_sections_reachable_with_focus_selection_and_frame_restored(self):
         for size in HAT_SIZES.values():

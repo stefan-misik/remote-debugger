@@ -129,14 +129,21 @@ def _large_glyph(icon: Icon) -> Image.Image:
 
 
 def draw_icon(draw: ImageDraw.ImageDraw, x: int, y: int, icon: Icon, scale: int = 1) -> None:
-    color, glyph = icon.value
+    color, _ = icon.value
     size = ICON_SIZE * scale
     draw.rounded_rectangle((x, y, x + size - 1, y + size - 1), radius=2 * scale, fill=color)
+    draw_glyph(draw, x, y, icon, scale, fill="#172535")
+
+
+def draw_glyph(draw: ImageDraw.ImageDraw, x: int, y: int, icon: Icon, scale: int = 1,
+               *, fill="white") -> None:
+    """Draw only the pictogram, leaving the surrounding pixels untouched."""
+    _, glyph = icon.value
     if scale == 2:
-        draw.bitmap((x + 3, y + 3), _large_glyph(icon), fill="#172535")
+        draw.bitmap((x + 3, y + 3), _large_glyph(icon), fill=fill)
         return
     for row, pixels in enumerate(glyph.split("/")):
         for col, pixel in enumerate(pixels):
             if pixel == "#":
                 left, top = x + (2 + col) * scale, y + (2 + row) * scale
-                draw.rectangle((left, top, left + scale - 1, top + scale - 1), fill="#172535")
+                draw.rectangle((left, top, left + scale - 1, top + scale - 1), fill=fill)

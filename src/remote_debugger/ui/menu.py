@@ -1,4 +1,4 @@
-"""A pinned title and a scrolling column of independently addressable buttons."""
+"""Pinned header content and a scrolling column of independently addressable buttons."""
 
 from collections.abc import Iterable
 
@@ -11,9 +11,11 @@ from .widget import Rect, Widget
 
 class MenuScreen(RowContainer):
     def __init__(self, title: str | Title, items: Iterable[Button], *, scrollbar: bool = True,
-                 covered_commands: Iterable[str] = ()):
+                 covered_commands: Iterable[str] = (), header: Widget | None = None):
+        self.header = header
         self.title = title if isinstance(title, Title) else Title(title)
-        super().__init__([self.title, *items], focusable=True, covered_commands=covered_commands)
+        pinned = [self.title] if header is None else [header, self.title]
+        super().__init__([*pinned, *items], focusable=True, covered_commands=covered_commands)
         self.scrollbar = scrollbar
         self.first_visible = 0
         self.selected: int | None = None
@@ -22,10 +24,10 @@ class MenuScreen(RowContainer):
 
     @property
     def items(self) -> tuple[Button, ...]:
-        return self.children[1:]
+        return self.children[1 if self.header is None else 2:]
 
     def _append(self, child: Widget) -> None:
-        if child is not self.title:
+        if child is not self.title and child is not self.header:
             if not isinstance(child, Button):
                 raise TypeError("Menu rows must be buttons")
             if any(item.id == child.id for item in self.items):
@@ -35,6 +37,8 @@ class MenuScreen(RowContainer):
     def remove(self, child: Widget) -> None:
         if child is self.title:
             raise ValueError("A menu requires a title")
+        if child is self.header:
+            raise ValueError("Cannot remove a pinned header; hide it instead")
         super().remove(child)
 
     def _select(self, index: int | None) -> None:
@@ -98,8 +102,12 @@ class MenuScreen(RowContainer):
         self.m = m = self._metrics(width)
         self.margin = m.pad + 1
         self.rows_y = y
+        if self.header is not None and self.header.visible:
+            header_height = max(m.line, m.icon) + 2
+            self.header.layout(Rect(x, y, width, header_height))
+            self.rows_y += header_height
         if self.title.visible:
-            self.title.layout(Rect(x, y, width, m.header))
+            self.title.layout(Rect(x, self.rows_y, width, m.header))
             self.rows_y += m.header
         self._rows = [item for item in self.items if item.visible]
         gutter = any(item.icon is not None for item in self._rows)
