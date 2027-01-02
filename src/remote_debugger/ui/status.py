@@ -15,6 +15,7 @@ class GDBState(Enum):
     STOPPED = auto()
     STARTING = auto()
     LISTENING = auto()
+    CONNECTED = auto()
     ERROR = auto()
 
 
@@ -30,6 +31,7 @@ _GDB_GLYPHS = {
     GDBState.STOPPED: (Icon.STOP, "#b0b9c3"),
     GDBState.STARTING: (Icon.RESTART, "#ffc65c"),
     GDBState.LISTENING: (Icon.PLAY, "#49d9a1"),
+    GDBState.CONNECTED: (Icon.LINK, "#56d8ef"),
 }
 
 

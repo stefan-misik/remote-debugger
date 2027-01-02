@@ -1,11 +1,14 @@
 from inspect import isabstract
 import os
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import ModuleType
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from remote_debugger.app import main, run
+from fakes import run_offline
+from remote_debugger.app import main
 from remote_debugger.hardware import HAT_SIZES, open_devices
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button, Display, Input
@@ -41,7 +44,7 @@ class DisplayTests(unittest.TestCase):
                     width=width, height=height, size=(width, height),
                     mode="RGB",
                 )
-                run(LumaDisplay(device), _Buttons())
+                run_offline(LumaDisplay(device), _Buttons())
                 device.display.assert_called_once()
                 (image,), _ = device.display.call_args
                 self.assertEqual(image.size, (width, height))
@@ -65,7 +68,7 @@ class DisplayTests(unittest.TestCase):
             with self.subTest(hat=hat, scale=scale), patch.dict(os.environ, SDL_VIDEODRIVER="dummy"):
                 with open_devices("emulator", hat) as devices:
                     pygame.event.post(exit_event)
-                    run(devices.display, devices.input, ui_scale=scale)
+                    run_offline(devices.display, devices.input, ui_scale=scale)
                     width, height = HAT_SIZES[hat]
                     surface = pygame.display.get_surface()
                     self.assertEqual(surface.get_size(), (width * 2, height * 2))
@@ -79,10 +82,10 @@ class DisplayTests(unittest.TestCase):
                 size = HAT_SIZES[hat]
                 device = Mock(size=size, mode="RGB")
                 presses = (Button.CENTER, Button.LEFT)
-                run(LumaDisplay(device), _Buttons(presses))
+                run_offline(LumaDisplay(device), _Buttons(presses))
                 default_frames = [call.args[0] for call in device.display.call_args_list]
                 device.display.reset_mock()
-                run(LumaDisplay(device), _Buttons(presses), ui_scale=override)
+                run_offline(LumaDisplay(device), _Buttons(presses), ui_scale=override)
                 frames = [call.args[0] for call in device.display.call_args_list]
                 self.assertEqual([frame.size for frame in frames], [size] * 3)
                 self.assertNotEqual(frames[0], default_frames[0])
@@ -91,7 +94,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_shared_loop_redraws_only_when_menu_changes(self):
         device = Mock(width=128, height=128, size=(128, 128), mode="RGB")
-        run(LumaDisplay(device), _Buttons((Button.UP, Button.DOWN, Button.KEY2, Button.CENTER, Button.LEFT)))
+        run_offline(LumaDisplay(device), _Buttons((Button.UP, Button.DOWN, Button.KEY2, Button.CENTER, Button.LEFT)))
         frames = [args[0] for args, _ in device.display.call_args_list]
         self.assertEqual(len(frames), 4)
         root, selected, submenu, restored = (frame.tobytes() for frame in frames)
@@ -100,6 +103,8 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(selected, restored)
 
     def test_cli_selects_devices_and_runs_shared_loop(self):
+        config = Path(self.enterContext(TemporaryDirectory())) / "config.yaml"
+        config.write_text("")
         for args, expected, scale in (
             ([], ("emulator", "1.44"), None),
             (["--backend", "pi", "--hat", "1.3"], ("pi", "1.3"), None),
@@ -112,12 +117,13 @@ class DisplayTests(unittest.TestCase):
                         context = MagicMock()
                         factory.return_value = context
                         devices = context.__enter__.return_value
-                        main(args)
+                        main([*args, "--config", str(config)])
                         factory.assert_called_once_with(*expected)
                         run_app.assert_called_once()
-                        self.assertEqual(run_app.call_args.args, (devices.display, devices.input))
+                        *opened, controller = run_app.call_args.args
+                        self.assertEqual(opened, [devices.display, devices.input])
                         self.assertEqual(run_app.call_args.kwargs["ui_scale"], scale)
-                        reader = run_app.call_args.kwargs["read_address"]
+                        reader = controller._read_address
                         self.assertEqual(getattr(reader, "keywords", {}).get("preferred_interface"),
                                          "wlan0" if expected[0] == "pi" else None)
                         context.__exit__.assert_called_once_with(None, None, None)

@@ -1,13 +1,25 @@
 [Unit]
-Description=Remote Debugger LCD display
+Description=Remote Debugger
+Wants=NetworkManager.service
+After=NetworkManager.service
 
 [Service]
 User=remote-debugger
 Group=remote-debugger
-SupplementaryGroups=spi gpio
-EnvironmentFile=/etc/remote-debugger/display.conf
-ExecStart=/opt/remote-debugger/venv/bin/remote-debugger --backend pi --hat ${REMOTE_DEBUGGER_HAT}
+# Display, buttons and USB probes.
+SupplementaryGroups=spi gpio plugdev
+StateDirectory=remote-debugger
+# The GPIO library creates a pipe in its working directory.
+WorkingDirectory=/var/lib/remote-debugger
+ExecStart=/opt/remote-debugger/venv/bin/remote-debugger --backend pi
+Restart=on-failure
+RestartSec=2
+# An invalid configuration needs a person, not another try.
+RestartPreventExitStatus=2
 NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

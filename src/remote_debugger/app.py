@@ -1,147 +1,92 @@
-"""Show the remote debugger menu in the emulator or on a Pi LCD HAT."""
+"""Run the remote debugger on a Pi LCD HAT, or in a desktop emulator."""
 
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+import logging
+import os
 from functools import partial
-from ipaddress import IPv4Address
-from threading import Event, Thread
+from pathlib import Path
 
+from luma.core.error import Error as LumaError
+
+from .config import Config, ConfigError, load_config
+from .controller import Controller
+from .firmware import FirmwareLibrary
 from .hardware import HATS, open_devices
 from .hardware.interfaces import Display, Input
+from .lcd import Lcd
 from .local_address import read_ipv4
-from .ui.controls import Button
-from .ui.events import Notification
-from .ui.icons import Icon
+from .network import NetworkManager
+from .settings import SettingsStore
+from .simulated import SimulatedNetwork, SimulatedSystem
+from .system import LinuxSystem
 from .ui.loop import UILoop
-from .ui.menu import MenuScreen
 from .ui.stack import UIManager
-from .ui.status import STATUS_CHANGED, StatusSnapshot, StatusStrip
+from .web import WebInterface
 
 
-@dataclass(frozen=True)
-class Entry:
-    id: str
-    label: str
-    icon: Icon
-    entries: tuple["Entry", ...] = ()
-
-    def button(self) -> Button:
-        return Button(self.id, self.label, icon=self.icon,
-                      open_screen=self.screen if self.entries else None)
-
-    def screen(self) -> MenuScreen:
-        return MenuScreen(self.label, (entry.button() for entry in self.entries))
+def default_state_dir(backend: str) -> Path:
+    if backend == "pi":
+        return Path(os.environ.get("STATE_DIRECTORY") or "/var/lib/remote-debugger")
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "remote-debugger"
 
 
-_HOME = Entry("home", "Remote Debugger", Icon.STATUS, (
-    Entry("status", "Status", Icon.STATUS, (
-        Entry("mode", "Network mode: --", Icon.WIFI),
-        Entry("ip", "IP address: --", Icon.WEB),
-        Entry("probe", "Probe: --", Icon.CHIP),
-        Entry("target", "Target: --", Icon.TARGET),
-        Entry("gdb", "GDB state: --", Icon.STATUS),
-    )),
-    Entry("debugger", "Debugger", Icon.CHIP, (
-        Entry("probe", "Select probe", Icon.CHIP, (
-            Entry("st-link", "ST-Link", Icon.CHIP),
-            Entry("cmsis-dap", "CMSIS-DAP", Icon.CHIP),
-            Entry("detected", "Detected probe", Icon.SEARCH),
-        )),
-        Entry("target", "Select MCU/target", Icon.TARGET),
-        Entry("start", "Start GDB server", Icon.PLAY),
-        Entry("stop", "Stop GDB server", Icon.STOP),
-        Entry("details", "Connection details", Icon.INFO),
-    )),
-    Entry("network", "Network", Icon.WIFI, (
-        Entry("wifi", "Wi-Fi", Icon.WIFI, (
-            Entry("scan", "Scan networks", Icon.SEARCH),
-            Entry("connect", "Connect", Icon.LINK),
-            Entry("password", "Enter password", Icon.LOCK),
-            Entry("forget", "Forget network", Icon.TRASH),
-        )),
-        Entry("ap", "Access point", Icon.LINK, (
-            Entry("name", "Set name", Icon.EDIT),
-            Entry("password", "Set password", Icon.LOCK),
-            Entry("start", "Start", Icon.PLAY),
-            Entry("stop", "Stop", Icon.STOP),
-        )),
-        Entry("status", "Connection status", Icon.STATUS),
-    )),
-    Entry("flash", "Flash from SD", Icon.FLASH, (
-        Entry("file", "File (BIN/HEX)", Icon.FILE),
-        Entry("target", "Select target", Icon.TARGET),
-        Entry("address", "Address (BIN only)", Icon.EDIT),
-        Entry("confirm", "Confirm and flash", Icon.FLASH),
-        Entry("progress", "Progress/errors", Icon.STATUS),
-    )),
-    Entry("web", "Web interface", Icon.WEB, (
-        Entry("enable", "Enable", Icon.PLAY),
-        Entry("disable", "Disable", Icon.STOP),
-        Entry("address", "Access address", Icon.WEB),
-        Entry("status", "Status", Icon.STATUS),
-    )),
-    Entry("device", "Device", Icon.POWER, (
-        Entry("diagnostics", "Diagnostics", Icon.SEARCH),
-        Entry("restart", "Restart", Icon.RESTART),
-        Entry("shutdown", "Shut down", Icon.POWER),
-    )),
-))
+def create_controller(backend: str, config: Config, state_dir: Path) -> Controller:
+    """OpenOCD is real on both backends. The emulator only simulates the host itself."""
+    if backend == "pi":
+        network, system = NetworkManager(), LinuxSystem()
+        read_address = partial(read_ipv4, preferred_interface="wlan0")
+    else:
+        network, system = SimulatedNetwork(), SimulatedSystem()
+        read_address = read_ipv4
+    firmware = FirmwareLibrary(config.boot_firmware, config.uploaded_firmware or state_dir / "firmware")
+    return Controller(config, SettingsStore(state_dir / "settings.json"), network, system, firmware,
+                      read_address=read_address, web=WebInterface(config.web_port))
 
 
-def root_screen(snapshot: StatusSnapshot = StatusSnapshot()) -> MenuScreen:
-    return MenuScreen(_HOME.label, (entry.button() for entry in _HOME.entries),
-                      header=StatusStrip(snapshot))
-
-
-def _watch_address(read_address: Callable[[], IPv4Address | None], loop: UILoop,
-                   stop: Event, snapshot: StatusSnapshot) -> None:
-    while not stop.is_set():
-        address = read_address()
-        if address != snapshot.address and not stop.is_set():
-            snapshot = replace(snapshot, address=address)
-            loop.post(Notification(STATUS_CHANGED, snapshot))
-        stop.wait(3)
-
-
-def run(display: Display, buttons: Input, *,
-        read_address: Callable[[], IPv4Address | None] | None = None,
+def run(display: Display, buttons: Input, controller: Controller, *,
         ui_scale: int | None = None) -> None:
-    snapshot = StatusSnapshot()
-    loop = UILoop(UIManager(display, root_screen(snapshot), ui_scale=ui_scale), buttons)
-    if read_address is None:
-        loop.run()
-        return
-
-    stop = Event()
-    worker = Thread(target=_watch_address, args=(read_address, loop, stop, snapshot),
-                    name="local-address")
-    worker.start()
+    lcd = Lcd(controller)
+    ui = UIManager(display, lcd.home(), lcd.handle, ui_scale=ui_scale)
+    loop = UILoop(ui, buttons)
+    lcd.attach(ui, loop)
+    controller.start()
     try:
         loop.run()
     finally:
-        stop.set()
-        worker.join()
+        controller.close()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("emulator", "pi"), default="emulator")
+    parser.add_argument("--config", type=Path, metavar="FILE",
+                        help="configuration file (default: /etc/remote-debugger/config.yaml)")
     parser.add_argument("--hat", choices=HATS, help="Waveshare HAT size in inches")
     parser.add_argument("--ui-scale", type=int, choices=(1, 2),
                         help="override the automatic UI scale (1: compact, 2: large)")
+    parser.add_argument("--state-dir", type=Path, metavar="DIR",
+                        help="folder for saved settings and uploaded firmware")
     args = parser.parse_args(argv)
-    if args.backend == "pi" and args.hat is None:
-        parser.error("--backend pi requires --hat")
 
     try:
-        with open_devices(args.backend, args.hat or "1.44") as devices:
-            read_address = read_ipv4
-            if args.backend == "pi":
-                read_address = partial(read_ipv4, preferred_interface="wlan0")
-            run(devices.display, devices.input, read_address=read_address, ui_scale=args.ui_scale)
+        config = load_config(args.config)
+    except ConfigError as error:
+        parser.error(str(error))
+    hat = args.hat or config.hat
+    if args.backend == "pi" and hat is None:
+        parser.error("set the HAT size with --hat or in the configuration file")
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    state_dir = args.state_dir or default_state_dir(args.backend)
+    try:
+        with open_devices(args.backend, hat or "1.44") as devices:
+            run(devices.display, devices.input, create_controller(args.backend, config, state_dir),
+                ui_scale=args.ui_scale or config.ui_scale)
     except KeyboardInterrupt:
         pass
+    except LumaError as error:
+        parser.exit(1, f"{parser.prog}: cannot open the display: {error}. Is SPI enabled?\n")
     except ImportError as error:
         parser.exit(1, f"{parser.prog}: {error}. Install the '{args.backend}' extra.\n")
 

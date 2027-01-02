@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remote-debugger"
-version = "0.1.0"
-description = "LCD menu for the Raspberry Pi remote debugger"
+version = "0.2.0"
+description = "Remote debugger for ARM microcontrollers on a Raspberry Pi Zero W"
 readme = "README.md"
-requires-python = ">=3.10"
-dependencies = ["luma.core>=2.4.1,<3", "Pillow>=9.2"]
+requires-python = ">=3.11"
+dependencies = ["luma.core>=2.4.1,<3", "Pillow>=9.2", "PyYAML>=6"]
 
 [project.optional-dependencies]
 emulator = ["luma.emulator>=1.7,<2", "pygame>=2.0,<3"]
-pi = ["luma.lcd>=2.13,<3", "rpi-lgpio", "spidev"]
+web = ["nicegui>=4.2,<5"]
+pi = ["remote-debugger[web]", "luma.lcd>=2.13,<3", "rpi-lgpio", "spidev"]
 build = ["build>=1,<2"]
 
 [project.scripts]

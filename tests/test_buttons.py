@@ -1,9 +1,10 @@
+from itertools import count
 import os
 import signal
 import unittest
 from unittest.mock import Mock, call, patch
 
-from remote_debugger.app import root_screen, run
+from fakes import home, run_offline
 from remote_debugger.hardware import open_devices
 from remote_debugger.hardware.interfaces import Button
 from remote_debugger.hardware.pi import gpio_buttons
@@ -89,11 +90,11 @@ class GpioButtonTests(unittest.TestCase):
 
     def test_pi_renders_press_and_releases_inputs_on_interrupt(self):
         previous_handler = signal.getsignal(signal.SIGTERM)
-        self.clock.side_effect = [0, 10_000_000, 40_000_000]
+        self.clock.side_effect = count(0, 20_000_000).__next__
 
         def wait_for_input(_interval):
             self.levels[13] = 0
-            if self.clock.call_count == 3:
+            if render.call_count == 2:
                 raise KeyboardInterrupt
 
         lcd = Mock(size=(128, 128), mode="RGB")
@@ -106,10 +107,10 @@ class GpioButtonTests(unittest.TestCase):
         ):
             wake.return_value.wait.side_effect = wait_for_input
             self.assertEqual(signal.getsignal(signal.SIGTERM), signal.default_int_handler)
-            run(devices.display, devices.input)
+            run_offline(devices.display, devices.input)
 
         self.assertEqual([args[0].title.label for args, _ in render.call_args_list], [
-            "Remote Debugger", root_screen().items[0].label,
+            "Remote Debugger", home().items[0].label,
         ])
         self.assertEqual(lcd.display.call_count, 2)
         self.gpio.cleanup.assert_called_once_with(list(self.PINS))
@@ -149,8 +150,8 @@ class ButtonFeedbackTests(unittest.TestCase):
                     patch.object(MenuScreen, "onEvent", autospec=True, side_effect=record),
                 ):
                     with open_devices("emulator", hat) as devices:
-                        run(devices.display, devices.input)
+                        run_offline(devices.display, devices.input)
                 self.assertEqual(seen, [Button.UP, Button.DOWN, Button.CENTER, Button.LEFT,
                                         Button.RIGHT, Button.KEY1, Button.KEY2, Button.KEY3])
                 self.assertEqual(views, [("Remote Debugger", 0), ("Remote Debugger", 1),
-                                         (root_screen().items[1].label, 0), ("Remote Debugger", 1)])
+                                         (home().items[1].label, 0), ("Remote Debugger", 1)])

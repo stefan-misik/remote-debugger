@@ -4,10 +4,11 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
-from remote_debugger.app import root_screen
+from fakes import home
 from remote_debugger.hardware import HAT_SIZES
 from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button as Key
+from remote_debugger.lcd import CALL
 from remote_debugger.ui.controls import Button, RowContainer, Title
 from remote_debugger.ui.drawing import text, text_mask, viewport_text
 from remote_debugger.ui.events import Action, Direct, Notification
@@ -30,7 +31,7 @@ class MenuTests(unittest.TestCase):
         return self.device.display.call_args.args[0]
 
     def test_device_menu_is_a_fresh_tree_of_widgets(self):
-        root = root_screen()
+        root = home()
         self.assertIsInstance(root, RowContainer)
         self.assertIsInstance(root.title, Title)
         self.assertEqual(root.title.label, "Remote Debugger")
@@ -48,17 +49,17 @@ class MenuTests(unittest.TestCase):
         ])
         wifi, access_point, _ = network.items
         self.assertEqual([item.label for item in wifi.open_screen().items], [
-            "Scan networks", "Connect", "Enter password", "Forget network",
+            "Scan networks", "Known networks",
         ])
         self.assertEqual([item.label for item in access_point.open_screen().items], [
-            "Set name", "Set password", "Start", "Stop",
+            "Start", "Show password", "Set name", "Set password",
         ])
 
     def test_home_strip_fits_longest_ipv4_and_stays_pinned(self):
         address = "255.255.255.255"
         for size in HAT_SIZES.values():
             with self.subTest(size=size):
-                root = root_screen(StatusSnapshot(address=IPv4Address(address)))
+                root = home(StatusSnapshot(address=IPv4Address(address)))
                 ui = self.open_menu(root, size)
                 self.assertIs(ui.focused, root)
                 self.assertIsInstance(root.header, StatusStrip)
@@ -78,7 +79,7 @@ class MenuTests(unittest.TestCase):
                 self.assertEqual(self.frame.crop(pinned_bounds).tobytes(), pinned)
 
     def test_status_changes_repaint_without_layout_and_reach_covered_home(self):
-        root = root_screen()
+        root = home()
         ui = self.open_menu(root)
         address = IPv4Address("192.168.4.1")
         initial = self.frame.crop(root.header.rect.box).tobytes()
@@ -100,7 +101,7 @@ class MenuTests(unittest.TestCase):
     def test_all_sections_reachable_with_focus_selection_and_frame_restored(self):
         for size in HAT_SIZES.values():
             with self.subTest(size=size):
-                root = root_screen()
+                root = home()
                 ui = self.open_menu(root, size)
 
                 def visit(menu):
@@ -131,7 +132,8 @@ class MenuTests(unittest.TestCase):
                 self.assertFalse(ui.press(Key.UP))
                 visit(root)
                 self.assertFalse(ui.press(Key.LEFT))
-                self.application.assert_not_called()
+                # Rows without a screen of their own only ask the application.
+                self.assertEqual({call.args[0].name for call in self.application.call_args_list}, {CALL})
 
     def test_scrollbar_only_on_overflow_and_title_stays_fixed(self):
         for size in HAT_SIZES.values():
@@ -365,6 +367,6 @@ class MenuTests(unittest.TestCase):
             MenuScreen("Items", [Button("item", "First"), Button("item", "Second")])
         with self.assertRaises(ValueError):
             Button("both", "Both", open_screen=Container, action=Action("action"))
-        root = self.open_menu(root_screen()).top
+        root = self.open_menu(home()).top
         with self.assertRaises(ValueError):
             root.add(Button(root.items[0].id, "Duplicate"))

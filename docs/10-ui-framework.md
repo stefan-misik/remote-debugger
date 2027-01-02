@@ -214,8 +214,17 @@ The application reports operation failures separately from format errors.
 |---|---|
 | Text | Single line, configurable alphabet and length limit. |
 | Integer | Signed decimal, optional minimum and maximum. |
+| Hexadecimal | Eight fixed digits behind `0x`, for an unsigned 32-bit value. No insert/delete. |
 | IPv4 | Four fixed three-digit fields, each 0–255. No insert/delete. Return unpadded dotted decimal. |
 | Password | Always mask the draft. Cycle a separate candidate; **Key 1** inserts and hides it. Never seed the picker from the draft or include secrets in logs, event traces or errors. |
+
+### Dialogs
+
+| Dialog | Behavior |
+|---|---|
+| Text | Wrapped text. **Up/Down** scroll. **Center**, **Left** or **Key 3** closes. |
+| Confirmation | Text with a question. **Center** returns the given result. **Left** or **Key 3** cancels. |
+| Operation | Requests one application operation when it first gains focus, then shows its progress and outcome. Leaving early does not cancel the operation. |
 
 ### Small display rules
 

@@ -1,2 +1,4 @@
 include scripts/package.sh
 include deploy/remote-debugger.service
+include deploy/config.yaml
+include deploy/50-remote-debugger.rules

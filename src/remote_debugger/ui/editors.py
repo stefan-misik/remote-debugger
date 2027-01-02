@@ -122,6 +122,23 @@ class _IPv4Field(TextField):
         return "Arrows edit digits"
 
 
+class _HexField(TextField):
+    """A fixed number of digits behind a 0x prefix."""
+
+    def _cursor_limit(self) -> int:
+        return self._max_length - 1
+
+    def _edit(self, key: Key) -> None:
+        if key not in (Key.KEY1, Key.KEY2):
+            super()._edit(key)
+
+    def _cells(self) -> tuple[str, int]:
+        return "0x" + self._draft, self._cursor + 2
+
+    def _hint(self) -> str:
+        return "Arrows edit digits"
+
+
 class _PasswordField(TextField):
     _candidate: int | None = None
 
@@ -245,6 +262,18 @@ class IPv4Editor(_Editor):
         if any(octet > 255 for octet in octets):
             raise _InvalidInput("Octet must be 0-255", "Use 0-255")
         return ".".join(map(str, octets))
+
+
+class HexEditor(_Editor):
+    """An unsigned 32-bit value, such as a flash address."""
+
+    def __init__(self, title: str, initial: int = 0, *, event_name: str = "value.confirmed"):
+        if not 0 <= initial <= 0xFFFF_FFFF:
+            raise ValueError("Expected an unsigned 32-bit value")
+        super().__init__(title, _HexField(f"{initial:08X}", "0123456789ABCDEF", 8), event_name)
+
+    def _value(self) -> int:
+        return int(self.field._draft, 16)
 
 
 class PasswordEditor(TextEditor):

@@ -8,7 +8,7 @@ from remote_debugger.hardware.display import LumaDisplay
 from remote_debugger.hardware.interfaces import Button as Key
 from remote_debugger.ui.controls import Button
 from remote_debugger.ui.drawing import metrics, text
-from remote_debugger.ui.editors import IPv4Editor, IntegerEditor, PasswordEditor, TextEditor
+from remote_debugger.ui.editors import HexEditor, IPv4Editor, IntegerEditor, PasswordEditor, TextEditor
 from remote_debugger.ui.events import Action, Direct, FocusGained
 from remote_debugger.ui.menu import MenuScreen
 from remote_debugger.ui.stack import UIManager, paint
@@ -133,6 +133,21 @@ class EditorTests(unittest.TestCase):
                 self.press(Key.CENTER)
                 self.assertEqual(self.results, [Direct("value.confirmed", "255.0.1.2")])
                 self.assertEqual(self.device.display.call_args.args[0].size, size)
+
+    def test_hex_keeps_eight_digits_and_returns_a_number(self):
+        for size in HAT_SIZES.values():
+            with self.subTest(size=size):
+                editor = HexEditor("Address", 0x0800_0000)
+                self.open(editor, size)
+                self.assertEqual(editor.field._cells(), ("0x08000000", 2))
+                self.press(Key.KEY1, Key.KEY2, Key.DOWN, *[Key.RIGHT] * 9, Key.UP)
+                self.assertEqual(editor.field._cells(), ("0xF8000001", 9))
+                self.assertEqual(len(editor.field.glyphs), len("0xF8000001") + 1)
+                self.press(Key.CENTER)
+                self.assertEqual(self.results, [Direct("value.confirmed", 0xF800_0001)])
+        for value in (-1, 1 << 32):
+            with self.assertRaises(ValueError):
+                HexEditor("Address", value)
 
     def test_editor_shows_cursor_without_focus_outline(self):
         for size in HAT_SIZES.values():
